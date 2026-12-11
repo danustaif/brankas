@@ -292,7 +292,7 @@ function withDatum(utxo: UTxO, data: Data): UTxO {
   beforeAll(async () => {
     provider = new YaciProvider(indexerUrl, adminUrl);
     const network = await resolveNetwork(
-      { network: "preview", networkId: 0, providerName: "yaci", provider: { kind: "yaci", url: indexerUrl, adminUrl }, mnemonic: [] },
+      { network: "preview", networkId: 0, providerName: "yaci", provider: { kind: "yaci", url: indexerUrl, adminUrl }, mnemonic: [], devnet: true },
       provider,
     );
     builder = new TxBuilder({ network, provider });

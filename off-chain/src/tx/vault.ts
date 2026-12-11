@@ -25,6 +25,7 @@ import {
 } from "../datum.js";
 import { BrankasError } from "../errors.js";
 import { walletConfigFromData } from "../read.js";
+import type { WithdrawalScriptName } from "../scripts.js";
 import {
   addLovelace,
   quantityOf,
@@ -50,6 +51,8 @@ export interface DepositParams extends VaultContext {
   walletUtxo: UTxO;
   /** Lovelace added; native tokens cannot enter (spec §4.4, S5). */
   lovelace: bigint;
+  /** Reward balance of the depositor's account, withdrawn whole (see `VaultSpendParams.rewards`). */
+  rewards?: Partial<Record<WithdrawalScriptName, bigint>>;
 }
 
 /**
@@ -63,7 +66,7 @@ export function depositParts(p: DepositParams): PartEntry[] {
     withdrawal.plutus({
       script: vaultScriptInput(p, "asset_deposit_allow_list"),
       redeemer: { data: UNIT },
-      amount: 0n,
+      amount: p.rewards?.asset_deposit_allow_list ?? 0n,
     }),
     spend.plutus({
       utxo: p.walletUtxo,
@@ -101,6 +104,12 @@ export interface VaultSpendParams extends VaultContext {
   signers?: string[];
   /** Protocol parameter for the min-UTxO checks; default Mesh's (4 310, as on mainnet and preprod). */
   coinsPerUtxoSize?: number;
+  /**
+   * Reward balance per spender account; default 0. The ledger only takes a
+   * withdrawal of the whole balance, and a third party can credit one, so the
+   * withdraw-0 must withdraw it all; it goes to the payer's change (BRK-AUD-15).
+   */
+  rewards?: Partial<Record<WithdrawalScriptName, bigint>>;
 }
 
 /**
@@ -193,7 +202,7 @@ function vaultSpendParts(p: VaultSpendParams, action: BrankasAction, payout: Pay
       withdrawal.plutus({
         script: vaultScriptInput(p, name),
         redeemer: { data: name === "brankas_policy" ? brankasActionToData(action) : UNIT },
-        amount: 0n,
+        amount: p.rewards?.[name] ?? 0n,
       }),
     ),
     validity({ from: range.from, until: range.until }),

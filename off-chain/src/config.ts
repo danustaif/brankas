@@ -5,6 +5,8 @@ import {
   YaciProvider,
 } from "@meshsdk/core";
 
+import { BrankasError } from "./errors.js";
+
 // Environment -> network and chain provider (design doc "Provider dan
 // .env.example"). Pure: takes an env record, never reads files. node.ts loads
 // the dotenv files and calls `parseConfig(process.env)`.
@@ -39,6 +41,11 @@ export type BrankasEnv = {
   provider: ProviderConfig;
   /** Empty when MNEMONIC is unset and not required. */
   mnemonic: string[];
+  /**
+   * A local devnet: INDEXER_URL is set (the devnet component wrote it). Not
+   * PROVIDER=yaci alone, which can point at a Yaci Store on a public network.
+   */
+  devnet: boolean;
 };
 
 export type EnvResult = { ok: true; env: BrankasEnv } | { ok: false; missing: string[] };
@@ -138,8 +145,21 @@ export function parseConfig(
       providerName,
       provider,
       mnemonic: mnemonicRaw ? mnemonicRaw.split(/\s+/) : [],
+      devnet: indexerUrl !== "",
     },
   };
+}
+
+/** deployments/<name>.json: "devnet" on a local devnet, else the network name (BRK-AUD-12). */
+export function deploymentName(env: Pick<BrankasEnv, "devnet" | "network">): string {
+  return env.devnet ? "devnet" : env.network;
+}
+
+/** `deploy` uses demo parameters: refuse mainnet whatever the provider (BRK-AUD-12). */
+export function checkDeployTarget(env: Pick<BrankasEnv, "networkId">): void {
+  if (env.networkId === 1) {
+    throw new BrankasError("CONFIG_INVALID", "deploy uses demo parameters; it is for testnets and devnets only");
+  }
 }
 
 /** Construct the chain provider described by the configuration. */

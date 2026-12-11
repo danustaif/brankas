@@ -16,7 +16,7 @@ use brankas/test_helpers.{
 use brankas/types.{BrankasState, GuardState, Pending}
 use cardano/address.{
   Address, Inline, Pointer, Script, VerificationKey, from_script,
-  with_delegation_key,
+  with_delegation_key, with_delegation_script,
 }
 use cardano/transaction.{Input, Output, Transaction}
 use contracts_library/smart_wallet/types.{WalletDatum} as wallet_types
@@ -202,8 +202,20 @@ test brk_sec_03_queue_key_recipient_ok() {
   queue_to(bob())
 }
 
-test brk_sec_03_queue_script_recipient_inline_stake_ok() {
+test brk_sec_03_queue_key_recipient_inline_script_stake_ok() {
+  queue_to(bob() |> with_delegation_script(foreign_hash))
+}
+
+// --------------------------------------- BRK-AUD-14 script recipient at Queue
+
+test brk_aud_14_queue_script_recipient_rejected() fail {
+  // Who can claim an output at a script address is decided by its datum,
+  // which Execute does not fix: the Execute builder would pick the owner.
   queue_to(from_script(foreign_hash) |> with_delegation_key(bob_key))
+}
+
+test brk_aud_14_queue_key_recipient_with_key_stake_ok() {
+  queue_to(bob() |> with_delegation_key(alice_key))
 }
 
 test brk_sec_03_queue_oversized_payment_hash_rejected() fail {

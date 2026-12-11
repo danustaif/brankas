@@ -1,7 +1,7 @@
 import { BlockfrostProvider, KoiosProvider, YaciProvider } from "@meshsdk/core";
 import { describe, expect, it } from "vitest";
 
-import { createProvider, demeterUrl, parseConfig } from "./config.js";
+import { checkDeployTarget, createProvider, demeterUrl, deploymentName, parseConfig } from "./config.js";
 
 const M = { MNEMONIC: "word ".repeat(24).trim() };
 
@@ -55,6 +55,19 @@ describe("parseConfig", () => {
     });
     const r = parseConfig({ ...M, PROVIDER: "yaci" });
     expect(r.ok).toBe(false);
+  });
+
+  it("brk_aud_12: only INDEXER_URL makes a devnet; PROVIDER=yaci on mainnet cannot deploy", () => {
+    const store = ok({ ...M, CARDANO_NETWORK: "mainnet", PROVIDER: "yaci", PROVIDER_URL: "http://y/api/v1/" });
+    expect(store.devnet).toBe(false);
+    expect(deploymentName(store)).toBe("mainnet");
+    expect(() => checkDeployTarget(store)).toThrow(/testnets and devnets only/);
+    const preprodStore = ok({ ...M, PROVIDER: "yaci", PROVIDER_URL: "http://y/api/v1/" });
+    expect(deploymentName(preprodStore)).toBe("preprod");
+    expect(() => checkDeployTarget(preprodStore)).not.toThrow();
+    const local = ok({ ...M, INDEXER_URL: "http://localhost:8080/api/v1/" });
+    expect(local.devnet).toBe(true);
+    expect(deploymentName(local)).toBe("devnet");
   });
 
   it("blockfrost: project id, or a keyless self-hosted URL", () => {

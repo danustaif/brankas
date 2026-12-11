@@ -1,6 +1,7 @@
 //// Unit tests for `brankas/policy` (spec §5.1 to §5.6): registration checks
 //// and every action branch through the full withdraw rule.
 
+use aiken/math
 use aiken/primitive/bytearray
 use brankas/policy.{initial_state_valid, params_valid, validate_withdraw}
 use brankas/test_helpers.{
@@ -249,6 +250,53 @@ test brk_sec_03_queue_bloated_recipient_rejected() fail {
   )
 }
 
+// ------------------------------------- BRK-AUD-02 / BRK-AUD-05 amount bound
+
+/// Queue `amount` to bob with no outflow: the entry holds `amount` as is.
+fn queue_amount(amount: Int) -> Bool {
+  let e = Pending { ..queued(), amount }
+  run(
+    spend_tx(
+      1_000,
+      1_000,
+      1_500,
+      1_600,
+      initial_state(),
+      state(2_000, 0, [e], 1),
+      unfrozen(),
+    ),
+    Queue { recipient: bob(), amount },
+  )
+}
+
+test brk_aud_02_queue_kilobyte_amount_rejected() fail {
+  // About 7.5 KB of integer in the redeemer and in every later datum.
+  queue_amount(math.pow2(60_000))
+}
+
+test brk_aud_05_queue_amount_two_pow_64_rejected() fail {
+  queue_amount(math.pow2(64))
+}
+
+test brk_aud_05_queue_amount_total_supply_ok() {
+  queue_amount(45_000_000_000_000_000)
+}
+
+test brk_aud_05_queue_amount_total_supply_plus_one_rejected() fail {
+  queue_amount(45_000_000_000_000_001)
+}
+
+// ------------------------------------- BRK-AUD-14 script recipient at Queue
+
+test brk_aud_14_queue_to_script_recipient_rejected() fail {
+  let r = address.from_script(foreign_hash)
+  let e = Pending { ..queued(), recipient: r }
+  run(
+    queue_tx(unfrozen(), state(2_000, 2, [e], 1)),
+    Queue { recipient: r, amount: 500 },
+  )
+}
+
 test b5_queue_frozen_rejected() fail {
   run(
     queue_tx(frozen(), state(2_000, 2, [queued()], 1)),
@@ -377,4 +425,52 @@ test b5_prune_frozen_rejected() fail {
     prune_tx(guard, state(2_000, 0, [entry(1, alice(), 300, 1_200)], 2)),
     Prune,
   )
+}
+
+// ------------------------------------------- BRK-AUD-01 Prune outflow (G6)
+
+/// Prune that drops bob's cancelled entry (as `prune_tx`) while `out` of the
+/// vault's 1_000 leaves to bob, writing `acc` as the next acc_spend.
+fn prune_outflow_tx(out: Int, acc: Int) -> Transaction {
+  let current = state(
+    2_000,
+    0,
+    [entry(0, bob(), 500, 1_100), entry(1, alice(), 300, 1_200)],
+    2,
+  )
+  let next = state(2_000, acc, [entry(1, alice(), 300, 1_200)], 2)
+  let guard = GuardState { frozen: False, cancel_before: 1_150 }
+  spend_tx(1_000, 1_000 - out, 1_500, 1_600, current, next, guard)
+    |> with_outputs([pay(bob(), out)])
+}
+
+test brk_aud_01_prune_outflow_charged_ok() {
+  run(prune_outflow_tx(50, 50), Prune)
+}
+
+test brk_aud_01_prune_outflow_over_cap_rejected() fail {
+  run(prune_outflow_tx(101, 101), Prune)
+}
+
+test brk_aud_01_prune_outflow_uncharged_rejected() fail {
+  run(prune_outflow_tx(50, 0), Prune)
+}
+
+test brk_aud_01_prune_drain_rejected() fail {
+  run(prune_outflow_tx(1_000, 1_000), Prune)
+}
+
+test brk_aud_01_prune_outflow_rolls_period_ok() {
+  // The stored period (1_000) is over: the charge starts a new one at 2_000.
+  let guard = GuardState { frozen: False, cancel_before: 1_150 }
+  let current = state(
+    1_000,
+    100,
+    [entry(0, bob(), 500, 1_100), entry(1, alice(), 300, 1_200)],
+    2,
+  )
+  let next = state(2_000, 40, [entry(1, alice(), 300, 1_200)], 2)
+  spend_tx(1_000, 960, 1_500, 1_600, current, next, guard)
+    |> with_outputs([pay(bob(), 40)])
+    |> run(Prune)
 }

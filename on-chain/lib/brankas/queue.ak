@@ -25,12 +25,18 @@ pub fn queue_unchanged(current: BrankasState, next: BrankasState) -> Bool {
   }
 }
 
-/// spec §5.4 Queue: append one entry for `amount > 0` lovelace to
+/// The total lovelace supply (45 billion ADA). No entry can pay more, so a
+/// larger `amount` could only bloat the datum (spec §5.4 (1), BRK-AUD-02).
+pub const max_lovelace = 45_000_000_000_000_000
+
+/// spec §5.4 Queue: append one entry for `0 < amount <= max_lovelace` to
 /// `recipient`, with `id = next_id`, `created_at = upper` and
 /// `release_after = upper + delay` (B3); the queue length after the append is
 /// at most `max_pending` (B6), and `next_id` advances by one. The recipient
-/// may not be the vault itself (its continuation would count as the payment
-/// at `Execute`, S1) and must be a well-formed address (S3).
+/// must have a key payment credential (spec §5.4 (2), BRK-AUD-14: who owns
+/// funds at a script address is decided by a datum the Execute builder would
+/// choose), which also excludes the vault itself (S1), and must be a
+/// well-formed address (S3).
 pub fn queue_valid(
   current: BrankasState,
   next: BrankasState,
@@ -50,12 +56,22 @@ pub fn queue_valid(
   }
   and {
     amount > 0,
-    recipient.payment_credential != wallet,
+    amount <= max_lovelace,
+    key_recipient(recipient, wallet),
     recipient_well_formed(recipient),
     list.length(current.pending) + 1 <= max_pending,
     next.pending == list.concat(current.pending, [entry]),
     next.next_id == current.next_id + 1,
   }
+}
+
+/// spec §5.4 Queue (2): the payment credential is a key, never a script and so
+/// never the vault `wallet` (S1).
+fn key_recipient(recipient: Address, wallet: Credential) -> Bool {
+  when recipient.payment_credential is {
+    VerificationKey(_) -> True
+    Script(_) -> False
+  } && recipient.payment_credential != wallet
 }
 
 /// spec §5.4 Queue (3), S3: `recipient` is an address a ledger output can

@@ -45,7 +45,9 @@ export type BrankasErrorCode =
   /** Environment / provider configuration is incomplete. */
   | "CONFIG_INVALID"
   /** A deployments/<network>.json file is missing or malformed. */
-  | "DEPLOYMENT_INVALID";
+  | "DEPLOYMENT_INVALID"
+  /** A vault script's stake credential is registered before the vault Mint (BRK-AUD-04). */
+  | "CREDENTIAL_REGISTERED";
 
 export class BrankasError extends Error {
   readonly code: BrankasErrorCode;

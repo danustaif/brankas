@@ -62,6 +62,13 @@ export interface VaultView {
   /** Lovelace in the NFT-bearing vault UTxO. */
   balance: bigint;
   period: PeriodView;
+  /**
+   * The datum's own charge: the period it was last charged to and the instant
+   * lovelace in it, whatever period `now` is in (spec §5.2 G6). A watcher reads
+   * the cap from here, since a spend at the end of a period is already in the
+   * past period by the next poll.
+   */
+  charged: { period: bigint; accSpend: bigint };
   /** Same order as the datum (queue order). */
   pending: PendingView[];
   nextId: bigint;
@@ -169,6 +176,7 @@ export function deriveVaultView(
       remaining: nonNeg(params.maxInstant - used),
       maxInstant: params.maxInstant,
     },
+    charged: { period: state.period, accSpend: state.accSpend },
     pending: state.pending.map((p) => ({
       ...p,
       status: entryStatus(p, cancelBefore, t),

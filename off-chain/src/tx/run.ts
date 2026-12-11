@@ -18,13 +18,21 @@ import {
 import type { WalletConfig } from "@contracts-library/meshjs";
 
 import { readSettingsDatum } from "../datum.js";
-import { BrankasError } from "../errors.js";
+import { BrankasError, isBrankasError } from "../errors.js";
 import { fetchNftUtxo, fetchVaultRefUtxos, vaultRefOfScripts } from "../read.js";
-import { type Blueprint, bundledBlueprint, type VaultParams, vaultScripts } from "../scripts.js";
+import {
+  type Blueprint,
+  bundledBlueprint,
+  type VaultParams,
+  vaultScripts,
+  WITHDRAWAL_SCRIPT_NAMES,
+  type WithdrawalScriptName,
+} from "../scripts.js";
 import {
   MAX_TX_SIZE,
   type RefScripts,
   settingsUnit,
+  SPENDER_NAMES,
   type VaultContext,
   walletUnit,
 } from "./common.js";
@@ -114,6 +122,8 @@ export interface SubmitOptions {
   feeCap?: bigint;
   /** UTxOs the build may resolve without a provider (offline builds). */
   knownUtxos?: BuildOptions["knownUtxos"];
+  /** Return after submit instead of waiting for inclusion; default false. */
+  noConfirm?: boolean;
 }
 
 /** Build `parts` paid by `ctx.wallet` (see `SubmitOptions.feeCap`). */
@@ -158,9 +168,48 @@ export async function submitParts(
     throw new BrankasError("TX_TOO_LARGE", `${label} is ${sizeBytes} bytes, over ${MAX_TX_SIZE} (spec §4.6)`);
   }
   await built.submit();
+  if (opts.noConfirm) return { txHash: built.txHash, sizeBytes, built };
   if (ctx.confirm) await ctx.confirm(built.txHash, built);
   else await built.awaitInclusion();
   return { txHash: built.txHash, sizeBytes, built };
+}
+
+/** Tries of a vault Spend whose vault UTxO was spent under it (BRK-AUD-03). */
+export const SPEND_ATTEMPTS = 3;
+
+/**
+ * A node or evaluator error saying an input is already spent or unknown: the
+ * transaction never entered the mempool, so rebuilding it is safe.
+ */
+export function isSpentInputError(e: unknown): boolean {
+  let text: string;
+  try {
+    text = e instanceof Error ? `${e.message} ${JSON.stringify(e)}` : JSON.stringify(e);
+  } catch {
+    text = String(e);
+  }
+  return /BadInputsUTxO|All inputs are spent|unknown ?(transaction )?inputs?|unknownOutputReferences|ConflictingInputs/i.test(text ?? "");
+}
+
+/**
+ * Run `attempt` (fetch, build, submit) again when the vault UTxO it spent is
+ * already gone. Deposit is permissionless, so anyone can re-create the vault
+ * UTxO under a pending owner action (spec §12 T16).
+ */
+export async function retryOnSpentInput<T>(
+  ctx: Pick<TxContext, "log">,
+  label: string,
+  attempt: () => Promise<T>,
+  attempts = SPEND_ATTEMPTS,
+): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await attempt();
+    } catch (e) {
+      if (i >= attempts || !isSpentInputError(e)) throw e;
+      ctx.log?.(`[brankas] ${label}: an input was spent meanwhile (try ${i} of ${attempts}); refetching`);
+    }
+  }
 }
 
 /** The UTxO at `input`. Throws UTXO_NOT_FOUND. */
@@ -295,6 +344,14 @@ export async function deployVault(ctx: TxContext, args: DeployVaultArgs): Promis
   unspent.shift();
   record("launchGuard", await submitParts(ctx, "launchGuard", launchGuardParts(vaultCtx, await fetchUtxo(ctx.fetcher, seeds.guard)), { canSelect: notSeed }));
   unspent.shift();
+  const squatted = await registeredCredentials(ctx.fetcher, vault);
+  if (squatted.length > 0) {
+    throw new BrankasError(
+      "CREDENTIAL_REGISTERED",
+      `Already registered before the Mint: ${squatted.join(", ")} (spec §12 T17). The wallet seed ` +
+        `${seeds.wallet.txHash}#${seeds.wallet.outputIndex} is unspent; deploy again with new seeds`,
+    );
+  }
   record(
     "mint",
     await submitParts(ctx, "mint", mintVaultParts(vaultCtx, args.lovelace === undefined ? {} : { lovelace: args.lovelace })),
@@ -369,64 +426,129 @@ async function spendInput(
     validFrom: range.from,
     validUntil: range.until,
     coinsPerUtxoSize: (await ctx.builder.chain()).params.coinsPerUtxoSize,
+    rewards: await rewardBalances(ctx.fetcher, vaultCtx, SPENDER_NAMES),
     ...(t.signers && { signers: t.signers }),
   };
 }
 
+/**
+ * Reward balance of each script in `names`. The ledger takes a withdrawal only
+ * of the whole balance, and anyone can credit one (a retiring pool's deposit
+ * refund, a governance deposit return), so a hard-coded 0 would stop every
+ * Spend (BRK-AUD-15). A provider that cannot tell counts as 0.
+ */
+export async function rewardBalances(
+  fetcher: Partial<Pick<IFetcher, "fetchAccountInfo">>,
+  vaultCtx: VaultContext,
+  names: readonly WithdrawalScriptName[],
+): Promise<Partial<Record<WithdrawalScriptName, bigint>>> {
+  const out: Partial<Record<WithdrawalScriptName, bigint>> = {};
+  for (const name of names) {
+    try {
+      const rewards = BigInt((await fetcher.fetchAccountInfo?.(vaultCtx.vault.rewardAddresses[name]))?.rewards ?? "0");
+      if (rewards > 0n) out[name] = rewards;
+    } catch {
+      // unregistered, or the provider has no account endpoint
+    }
+  }
+  return out;
+}
+
+/**
+ * Names of the vault's withdraw-0 scripts whose stake credential is already
+ * registered. Before the Mint that can only be a third party's witness-free
+ * legacy registration, which would make the Mint fail (BRK-AUD-04). A
+ * provider that cannot tell counts as unregistered.
+ */
+export async function registeredCredentials(
+  fetcher: Pick<IFetcher, "get">,
+  vault: VaultContext["vault"],
+): Promise<WithdrawalScriptName[]> {
+  const found: WithdrawalScriptName[] = [];
+  for (const name of WITHDRAWAL_SCRIPT_NAMES) {
+    try {
+      // Blockfrost-shaped `accounts/{stake}`: `active` is the registration state.
+      if ((await fetcher.get(`accounts/${vault.rewardAddresses[name]}`))?.active === true) found.push(name);
+    } catch {
+      // not registered (404), or no account endpoint
+    }
+  }
+  return found;
+}
+
 /** spec §9 Deposit (lovelace only). Anyone may pay. */
-export async function deposit(ctx: TxContext, vaultCtx: VaultContext, lovelace: bigint): Promise<Submitted> {
-  const walletUtxo = await fetchNftUtxo(ctx.fetcher, vaultCtx.vault.walletAddress, walletUnit(vaultCtx));
-  return submitParts(ctx, "deposit", depositParts({ ...vaultCtx, walletUtxo, lovelace }));
+export function deposit(ctx: TxContext, vaultCtx: VaultContext, lovelace: bigint): Promise<Submitted> {
+  return retryOnSpentInput(ctx, "deposit", async () => {
+    const walletUtxo = await fetchNftUtxo(ctx.fetcher, vaultCtx.vault.walletAddress, walletUnit(vaultCtx));
+    const rewards = await rewardBalances(ctx.fetcher, vaultCtx, ["asset_deposit_allow_list"]);
+    return submitParts(ctx, "deposit", depositParts({ ...vaultCtx, walletUtxo, lovelace, rewards }));
+  });
 }
 
 /** spec §5.3 Instant, signed by the owner (`ctx.wallet`). */
-export async function spendInstant(
+export function spendInstant(
   ctx: TxContext,
   vaultCtx: VaultContext,
   args: { recipient: string; amount: bigint } & SpendTiming,
 ): Promise<Submitted> {
-  return submitParts(ctx, "instant", spendInstantParts({ ...(await spendInput(ctx, vaultCtx, args)), ...args }), feeCapOf(vaultCtx));
+  return retryOnSpentInput(ctx, "instant", async () =>
+    submitParts(ctx, "instant", spendInstantParts({ ...(await spendInput(ctx, vaultCtx, args)), ...args }), feeCapOf(vaultCtx)),
+  );
 }
 
 /** spec §5.4 Queue, signed by the owner. */
-export async function queueWithdrawal(
+export function queueWithdrawal(
   ctx: TxContext,
   vaultCtx: VaultContext,
   args: { recipient: string; amount: bigint } & SpendTiming,
 ): Promise<Submitted> {
-  return submitParts(ctx, "queue", queueWithdrawalParts({ ...(await spendInput(ctx, vaultCtx, args)), ...args }), feeCapOf(vaultCtx));
+  return retryOnSpentInput(ctx, "queue", async () =>
+    submitParts(ctx, "queue", queueWithdrawalParts({ ...(await spendInput(ctx, vaultCtx, args)), ...args }), feeCapOf(vaultCtx)),
+  );
 }
 
 /** spec §5.5 Execute, signed by the owner. Throws NOT_RELEASED before `release_after`. */
-export async function executeWithdrawal(
+export function executeWithdrawal(
   ctx: TxContext,
   vaultCtx: VaultContext,
   args: { id: bigint } & SpendTiming,
 ): Promise<Submitted> {
-  // spec §5.5 (2): start the range at release_after once it has passed.
-  const walletUtxo = await fetchNftUtxo(ctx.fetcher, vaultCtx.vault.walletAddress, walletUnit(vaultCtx));
-  const entry = pendingOf(vaultCtx, walletUtxo).find((e) => e.id === args.id);
-  const notBefore = entry === undefined ? undefined : Number(entry.releaseAfter);
-  return submitParts(
-    ctx,
-    "execute",
-    executeWithdrawalParts({ ...(await spendInput(ctx, vaultCtx, args, notBefore)), id: args.id }),
-    feeCapOf(vaultCtx),
-  );
+  return retryOnSpentInput(ctx, "execute", async () => {
+    // spec §5.5 (2): start the range at release_after once it has passed.
+    const walletUtxo = await fetchNftUtxo(ctx.fetcher, vaultCtx.vault.walletAddress, walletUnit(vaultCtx));
+    const entry = pendingOf(vaultCtx, walletUtxo).find((e) => e.id === args.id);
+    const notBefore = entry === undefined ? undefined : Number(entry.releaseAfter);
+    return submitParts(
+      ctx,
+      "execute",
+      executeWithdrawalParts({ ...(await spendInput(ctx, vaultCtx, args, notBefore)), id: args.id }),
+      feeCapOf(vaultCtx),
+    );
+  });
 }
 
 /** spec §5.6 Prune, signed by the owner. */
-export async function prune(ctx: TxContext, vaultCtx: VaultContext, t: SpendTiming = {}): Promise<Submitted> {
-  return submitParts(ctx, "prune", pruneParts(await spendInput(ctx, vaultCtx, t)), feeCapOf(vaultCtx));
+export function prune(ctx: TxContext, vaultCtx: VaultContext, t: SpendTiming = {}): Promise<Submitted> {
+  return retryOnSpentInput(ctx, "prune", async () =>
+    submitParts(ctx, "prune", pruneParts(await spendInput(ctx, vaultCtx, t)), feeCapOf(vaultCtx)),
+  );
 }
 
 // ---------------------------------------------------------------- guardian
 
 export interface GuardianTiming {
-  /** POSIX ms taken as "now" for the Propose (and cancelAll's rule); default `Date.now()`. */
+  /** POSIX ms taken as "now" for the first Propose (and cancelAll's rule); default `Date.now()`. */
   now?: number;
-  /** Propose validity window; default the vault's `proposeTtl` (spec §7.4). */
+  /** Propose validity counted from now; default the vault's `proposeTtl` (spec §7.4). */
   ttlMs?: number;
+  /**
+   * How long past a Propose's upper bound to look for its output before
+   * treating it as expired and proposing again; default PROPOSE_EXPIRY_GRACE_MS.
+   * Covers the provider's indexing lag.
+   */
+  expiryGraceMs?: number;
+  /** Settings poll step; default 2 s. */
+  pollMs?: number;
 }
 
 /** Both transactions of a guardian operation. */
@@ -435,26 +557,51 @@ export interface GuardianSubmitted {
   apply: Submitted;
 }
 
+/** Proposes before giving up (spec §7.4, BRK-AUD-06). */
+export const PROPOSE_ATTEMPTS = 4;
+/** Default `GuardianTiming.expiryGraceMs`. */
+export const PROPOSE_EXPIRY_GRACE_MS = 30_000;
+
 const settingsAddress = (vaultCtx: VaultContext, which: SettingsName) =>
   which === "settings_guard" ? vaultCtx.vault.guardAddress : vaultCtx.vault.membersAddress;
 
 /**
- * Propose then Apply on `which`, signed by the guardian (`ctx.wallet`). Waits
- * from the Propose until `next_apply` has passed on chain (spec §7.4:
- * propose_ttl + apply_delay), then applies.
+ * Propose then Apply on `which`, signed by the guardian (`ctx.wallet`). The
+ * Propose is valid from CLOCK_SKEW_MS before now until `ttlMs` after it. On a
+ * public network a block may not come within that window, and an expired
+ * Propose never lands: once its upper bound plus `expiryGraceMs` has passed
+ * without its output, it is built and sent again, up to PROPOSE_ATTEMPTS
+ * times. Then waits until `next_apply` has passed on chain (spec §7.4:
+ * propose_ttl + apply_delay) and applies.
  */
 async function proposeThenApply(
   ctx: TxContext,
   vaultCtx: VaultContext,
   which: SettingsName,
   label: string,
-  proposeOf: (settingsUtxo: UTxO, validFrom: number) => PartEntry[],
+  proposeOf: (settingsUtxo: UTxO, validFrom: number, ttlMs: number) => PartEntry[],
   t: GuardianTiming,
 ): Promise<GuardianSubmitted> {
   const unit = settingsUnit(vaultCtx, which);
-  const settingsUtxo = await fetchNftUtxo(ctx.fetcher, settingsAddress(vaultCtx, which), unit);
-  const propose = await submitParts(ctx, `${label}:propose`, proposeOf(settingsUtxo, (t.now ?? Date.now()) - CLOCK_SKEW_MS));
-  const proposed = await settingsAfter(ctx.fetcher, settingsAddress(vaultCtx, which), unit, settingsUtxo.input);
+  const address = settingsAddress(vaultCtx, which);
+  const ttl = t.ttlMs ?? Number(vaultCtx.vault.config.params.proposeTtl);
+  const grace = t.expiryGraceMs ?? PROPOSE_EXPIRY_GRACE_MS;
+  let propose: Submitted;
+  let proposed: UTxO;
+  for (let attempt = 1; ; attempt++) {
+    const settingsUtxo = await fetchNftUtxo(ctx.fetcher, address, unit);
+    const now = attempt === 1 ? (t.now ?? Date.now()) : Date.now();
+    propose = await submitParts(ctx, `${label}:propose`, proposeOf(settingsUtxo, now - CLOCK_SKEW_MS, ttl + CLOCK_SKEW_MS), {
+      noConfirm: true,
+    });
+    try {
+      proposed = await settingsAfter(ctx.fetcher, address, unit, settingsUtxo.input, Math.max(0, now + ttl - Date.now()) + grace, t.pollMs);
+      break;
+    } catch (e) {
+      if (attempt >= PROPOSE_ATTEMPTS || !isBrankasError(e, "TX_TIMEOUT")) throw e;
+      ctx.log?.(`[brankas] ${label}:propose expired unconfirmed (try ${attempt} of ${PROPOSE_ATTEMPTS}); proposing again`);
+    }
+  }
   const nextApply = readSettingsDatum(proposed).nextApply ?? 0;
   // Mesh rounds the lower bound up to a slot; the node must have reached it.
   await wait(Math.max(0, nextApply + CLOCK_SKEW_MS - Date.now()));
@@ -498,8 +645,8 @@ export async function settingsAfter(
 }
 
 const guardOp = (ctx: TxContext, vaultCtx: VaultContext, op: GuardOp, t: GuardianTiming) =>
-  proposeThenApply(ctx, vaultCtx, "settings_guard", op.type, (settingsUtxo, validFrom) =>
-    proposeGuardParts({ ...vaultCtx, settingsUtxo, validFrom, op, ...(t.ttlMs !== undefined && { ttlMs: t.ttlMs }) }), t);
+  proposeThenApply(ctx, vaultCtx, "settings_guard", op.type, (settingsUtxo, validFrom, ttlMs) =>
+    proposeGuardParts({ ...vaultCtx, settingsUtxo, validFrom, op, ttlMs }), t);
 
 /** spec §7.2 Freeze; keeps `cancel_before`. SETTINGS_UNCHANGED if already frozen. */
 export function freeze(ctx: TxContext, vaultCtx: VaultContext, t: GuardianTiming = {}): Promise<GuardianSubmitted> {
@@ -528,6 +675,6 @@ export function rotateMembers(
   members: WalletConfig,
   t: GuardianTiming = {},
 ): Promise<GuardianSubmitted> {
-  return proposeThenApply(ctx, vaultCtx, "settings_members", "rotateMembers", (settingsUtxo, validFrom) =>
-    proposeMembersParts({ ...vaultCtx, settingsUtxo, validFrom, members, ...(t.ttlMs !== undefined && { ttlMs: t.ttlMs }) }), t);
+  return proposeThenApply(ctx, vaultCtx, "settings_members", "rotateMembers", (settingsUtxo, validFrom, ttlMs) =>
+    proposeMembersParts({ ...vaultCtx, settingsUtxo, validFrom, members, ttlMs }), t);
 }

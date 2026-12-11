@@ -16,6 +16,9 @@ import type { VaultParams } from "../scripts.js";
 // rule pre-checked so a builder throws a BrankasError instead of producing a
 // transaction the validator rejects.
 
+/** The total lovelace supply: the largest Queue `amount` (spec §5.4 (1), mirrors queue.max_lovelace). */
+export const MAX_LOVELACE = 45_000_000_000_000_000n;
+
 /** A validity range in POSIX ms, both bounds at slot starts. */
 export interface TimeRange {
   /** Lower bound: what the chain sees as `lower`. */
@@ -127,8 +130,13 @@ export function nextBrankasState(
       break;
     case "Queue": {
       // spec §5.4
-      if (action.amount <= 0n) throw new BrankasError("AMOUNT_INVALID", "Queue amount must be > 0 (spec §5.4 (1))");
+      if (action.amount <= 0n || action.amount > MAX_LOVELACE) {
+        throw new BrankasError("AMOUNT_INVALID", `Queue amount must be in 1..${MAX_LOVELACE} (spec §5.4 (1))`);
+      }
       checkRecipient(action.recipient, ctx.walletHash, ctx.networkId);
+      if (deserializeAddress(action.recipient).pubKeyHash === "") {
+        throw new BrankasError("RECIPIENT_INVALID", "Queue pays key addresses only, not scripts (spec §5.4 (2))");
+      }
       if (BigInt(current.pending.length) + 1n > params.maxPending) {
         throw new BrankasError("QUEUE_FULL", `The queue already holds ${current.pending.length} of ${params.maxPending} entries (spec §5.4 (4))`);
       }

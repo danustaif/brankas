@@ -49,7 +49,17 @@ import {
   refScriptsOf,
   withRefScripts,
 } from "./reference.js";
-import { buildParts, FEE_MARGIN, minFee, VKEY_WITNESS_BYTES } from "./run.js";
+import {
+  buildParts,
+  CLOCK_SKEW_MS,
+  FEE_MARGIN,
+  freeze,
+  minFee,
+  registeredCredentials,
+  spendInstant,
+  type TxContext,
+  VKEY_WITNESS_BYTES,
+} from "./run.js";
 import { alignedRange } from "./state.js";
 import {
   depositParts,
@@ -577,5 +587,147 @@ describe.runIf(bundled)("offline build: scripts pass, sizes fit (spec §4.6)", (
 describe("fixture range", () => {
   it("is slot aligned", () => {
     expect(alignedRange(NETWORK, P0 + 10_000, P0 + 70_000, DEVNET_PARAMS.interval)).toEqual({ from: P0 + 10_123, until: P0 + 69_123 });
+  });
+});
+
+// ------------------------------------------------ network layer with a fake chain
+
+/** A built transaction that only records its parts and runs `onSubmit`. */
+function fakeBuilt(parts: PartEntry[], onSubmit: () => Promise<void>) {
+  return {
+    parts,
+    tx: "00",
+    exUnits: { mem: 0n, steps: 0n },
+    inputs: [],
+    referenceInputs: [],
+    signers: { keyHashes: [] },
+    outputs: [],
+    fee: 0n,
+    txHash: "ab".repeat(32),
+    signedTx: "00",
+    sign: async () => {},
+    submit: onSubmit,
+    awaitInclusion: async () => {},
+  };
+}
+
+/** A TxContext whose builder records every built part list; `submit` decides each submit. */
+function fakeChain(fetchAddressUTxOs: (address: string) => UTxO[], submit: (n: number) => Promise<void>, extra: object = {}) {
+  const builds: PartEntry[][] = [];
+  let submits = 0;
+  const builder = {
+    network: NETWORK,
+    chain: async () => ({ params: DEFAULT_PROTOCOL_PARAMETERS }),
+    build: async (parts: PartEntry[]) => {
+      builds.push(parts);
+      return fakeBuilt(parts, () => submit(++submits));
+    },
+  };
+  const ctx = {
+    builder,
+    fetcher: { fetchAddressUTxOs: async (a: string) => fetchAddressUTxOs(a), ...extra },
+    wallet: {},
+    confirm: async () => {},
+  } as unknown as TxContext;
+  return { ctx, builds, submits: () => submits };
+}
+
+describe.runIf(bundled)("owner actions against a busy vault UTxO", () => {
+  it("brk_aud_03 / brk_aud_07: a Deposit that spent the vault UTxO first makes the owner action rebuild on the new one", async () => {
+    const vault = devnetVault();
+    const vctx: VaultContext = { vault, refs: fakeRefs() };
+    const first = vaultUtxos(vctx, INITIAL_BRANKAS_STATE);
+    const moved = { ...first.walletUtxo, input: txIn("9") };
+    let current = first.walletUtxo;
+    const { ctx, builds, submits } = fakeChain(
+      (a) => [a === vault.walletAddress ? current : a === vault.membersAddress ? first.membersUtxo : first.guardUtxo],
+      async (n) => {
+        if (n === 1) {
+          current = moved; // a third party's zero-value Deposit landed first
+          throw new Error('{"BadInputsUTxO":[{"txId":"cccc","index":0}]}');
+        }
+      },
+    );
+    const sent = await spendInstant(ctx, vctx, { recipient: ALICE, amount: 5n * ADA, now: P0 + 15_000 });
+    expect(sent.txHash).toBe("ab".repeat(32));
+    expect(submits()).toBe(2);
+    const spent = (parts: PartEntry[]) => inputIds(ofKind(parts, "spend"));
+    expect(spent(builds[0]!)).toEqual([refInput(txIn("c"))]);
+    expect(spent(builds[builds.length - 1]!)).toEqual([refInput(txIn("9"))]);
+  });
+
+  it("brk_aud_03: any other submit error is not retried", async () => {
+    const vault = devnetVault();
+    const vctx: VaultContext = { vault, refs: fakeRefs() };
+    const u = vaultUtxos(vctx, INITIAL_BRANKAS_STATE);
+    const { ctx, submits } = fakeChain(
+      (a) => [a === vault.walletAddress ? u.walletUtxo : a === vault.membersAddress ? u.membersUtxo : u.guardUtxo],
+      async () => {
+        throw new Error("FeeTooSmallUTxO");
+      },
+    );
+    await expect(spendInstant(ctx, vctx, { recipient: ALICE, amount: 5n * ADA, now: P0 + 15_000 })).rejects.toThrow(/FeeTooSmall/);
+    expect(submits()).toBe(1);
+  });
+
+  it("brk_aud_15: a credited spender reward account is withdrawn whole, not with 0", async () => {
+    const vault = devnetVault();
+    const vctx: VaultContext = { vault, refs: fakeRefs() };
+    const u = vaultUtxos(vctx, INITIAL_BRANKAS_STATE);
+    const credited = vault.rewardAddresses.fee_cap;
+    const { ctx, builds } = fakeChain(
+      (a) => [a === vault.walletAddress ? u.walletUtxo : a === vault.membersAddress ? u.membersUtxo : u.guardUtxo],
+      async () => {},
+      {
+        fetchAccountInfo: async (a: string) => {
+          if (a === credited) return { active: true, balance: "0", rewards: String(500n * ADA), withdrawals: "0" };
+          throw new Error("404");
+        },
+      },
+    );
+    await spendInstant(ctx, vctx, { recipient: ALICE, amount: 5n * ADA, now: P0 + 15_000 });
+    expect(ofKind(builds[0]!, "withdrawal").map((w) => at(w, "amount"))).toEqual([String(500n * ADA), "0", "0", "0"]);
+    const deposit = depositParts({ ...vctx, walletUtxo: u.walletUtxo, lovelace: ADA, rewards: { asset_deposit_allow_list: 7n } });
+    expect(at(one(deposit, "withdrawal"), "amount")).toBe("7");
+  });
+
+  it("brk_aud_04 / brk_aud_08: a spender credential registered before the Mint is found", async () => {
+    const vault = devnetVault();
+    const squatted = vault.rewardAddresses.brankas_policy;
+    const fetcher = {
+      get: async (url: string) => {
+        if (url === `accounts/${squatted}`) return { active: true };
+        throw new Error("404");
+      },
+    };
+    expect(await registeredCredentials(fetcher, vault)).toEqual(["brankas_policy"]);
+    expect(await registeredCredentials({ get: async () => ({ active: false }) }, vault)).toEqual([]);
+  });
+});
+
+describe.runIf(bundled)("guardian Propose on a public network (spec §7.4)", () => {
+  it("brk_aud_06 / brk_aud_11: an expired Propose is built and sent again, valid for ttl from now", async () => {
+    const vault = devnetVault();
+    const vctx: VaultContext = { vault, refs: fakeRefs() };
+    const { guardUtxo } = vaultUtxos(vctx, INITIAL_BRANKAS_STATE);
+    const unit = vault.scripts.settings_guard.hash + vault.settingsTokenName;
+    const proposed = utxo(txIn("8"), vault.guardAddress, { lovelace: 2n * ADA, [unit]: 1n }, settingsDatumToData({
+      current: guardStateToData({ frozen: false, cancelBefore: 0n }),
+      next: guardStateToData({ frozen: true, cancelBefore: 0n }),
+      nextApply: Date.now() - 10_000,
+    }));
+    let current = guardUtxo;
+    const { ctx, builds, submits } = fakeChain(
+      () => [current],
+      async (n) => {
+        if (n === 2) current = proposed; // the first Propose expired; the second lands
+      },
+    );
+    const now = Date.now();
+    const ttlMs = 50;
+    const sent = await freeze(ctx, vctx, { now, ttlMs, expiryGraceMs: 0, pollMs: 1 });
+    expect(sent.apply.txHash).toBe("ab".repeat(32));
+    expect(submits()).toBe(3); // propose, propose again, apply
+    expect(one(builds[0]!, "validity")).toMatchObject({ from: now - CLOCK_SKEW_MS, until: now + ttlMs });
   });
 });

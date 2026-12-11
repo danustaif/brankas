@@ -20,7 +20,15 @@ const entry = (id: bigint, createdAt: bigint, recipient = MALLORY): Pending => (
 });
 
 /** A view as deriveVaultView would produce it, from the essentials. */
-function view(o: { now?: bigint; pending?: Pending[]; frozen?: boolean; cancelBefore?: bigint; used?: bigint }): VaultView {
+function view(o: {
+  now?: bigint;
+  pending?: Pending[];
+  frozen?: boolean;
+  cancelBefore?: bigint;
+  used?: bigint;
+  balance?: bigint;
+  charged?: { period: bigint; accSpend: bigint };
+}): VaultView {
   const now = o.now ?? T0;
   const cancelBefore = o.cancelBefore ?? 0n;
   const frozen = o.frozen ?? false;
@@ -30,8 +38,9 @@ function view(o: { now?: bigint; pending?: Pending[]; frozen?: boolean; cancelBe
     now,
     params: P,
     walletUtxo: { txHash: "11".repeat(32), outputIndex: 0 },
-    balance: 1000n * ADA,
+    balance: o.balance ?? 1000n * ADA,
     period: { end, msUntilEnd: end - now, used, remaining: P.maxInstant - used, maxInstant: P.maxInstant },
+    charged: o.charged ?? { period: end, accSpend: used },
     pending: (o.pending ?? []).map((p) => ({
       ...p,
       status: entryStatus(p, cancelBefore, now),
@@ -139,6 +148,16 @@ describe("diffVault: guard", () => {
     ]);
   });
 
+  it("brk_aud_10: an Execute and a cancel_before raise between two polls is an execution", () => {
+    const pending = [entry(0n, T0)];
+    const prev = view({ pending, now: T0 + P.delay + 1n });
+    const next = view({ now: T0 + P.delay + 30_000n, cancelBefore: T0 + 1n, balance: 900n * ADA });
+    expect(diffVault(prev, next)).toEqual([
+      { type: "cancel_before_raised", from: 0n, to: T0 + 1n, count: 0 },
+      { type: "entry_executed", entry: prev.pending[0] },
+    ]);
+  });
+
   it("freeze and cancel in one step", () => {
     const pending = [entry(0n, T0)];
     expect(types(diffVault(view({ pending }), view({ pending, frozen: true, cancelBefore: T0 + 1n })))).toEqual([
@@ -164,6 +183,16 @@ describe("diffVault: cap_warning (>= 80% of max_instant)", () => {
   it("fires again in a new period", () => {
     const prev = view({ used: 50n * ADA });
     expect(types(diffVault(prev, view({ used: 45n * ADA, now: prev.period.end })))).toEqual(["cap_warning"]);
+  });
+
+  it("brk_aud_17: fires for a spend in the last poll interval of a period, seen after it ends", () => {
+    const end = periodEnd(T0, P.interval);
+    const prev = view({ now: end - 15_000n });
+    const next = view({ now: end + 5_000n, charged: { period: end, accSpend: P.maxInstant } });
+    expect(next.period.used).toBe(0n);
+    expect(diffVault(prev, next)).toEqual([
+      { type: "cap_warning", used: P.maxInstant, maxInstant: P.maxInstant, periodEnd: end },
+    ]);
   });
 
   it("never fires with max_instant 0", () => {

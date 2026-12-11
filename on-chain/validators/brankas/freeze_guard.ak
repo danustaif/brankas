@@ -5,7 +5,7 @@
 use brankas/guard
 use cardano/address.{Credential, Script}
 use cardano/assets.{AssetName, PolicyId}
-use cardano/certificate.{Certificate}
+use cardano/certificate.{Certificate, UnregisterCredential}
 use cardano/transaction.{Transaction}
 use contracts_library/smart_wallet/withdrawal
 
@@ -19,14 +19,28 @@ validator freeze_guard(
   guard_token: AssetName,
 ) {
   publish(_redeemer: Data, certificate: Certificate, self: Transaction) {
-    withdrawal.reference_publish(
-      certificate,
-      self,
-      wallet,
-      wallet_token_name,
-      withdrawal.Spender,
-      withdrawal.stateless_data_valid,
-    )
+    when certificate is {
+      // spec §5.1 (2), BRK-AUD-13: only when the script leaves the wallet
+      // (admin UpdatePermissions or Close). The library also accepts a
+      // re-registration in the same transaction, which a witness-free legacy
+      // certificate satisfies inside any unsigned Deposit.
+      UnregisterCredential { credential: Script(own_hash), .. } ->
+        withdrawal.own_withdrawal_removed(
+          self,
+          wallet,
+          wallet_token_name,
+          own_hash,
+        )
+      _ ->
+        withdrawal.reference_publish(
+          certificate,
+          self,
+          wallet,
+          wallet_token_name,
+          withdrawal.Spender,
+          withdrawal.stateless_data_valid,
+        )
+    }
   }
 
   withdraw(_redeemer: Data, account: Credential, self: Transaction) {

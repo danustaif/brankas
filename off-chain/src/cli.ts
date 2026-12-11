@@ -6,9 +6,11 @@ import {
   type BrankasEnv,
   blueprintHash,
   type ChainProvider,
+  checkDeployTarget,
   createProvider,
   type Deployment,
   deploymentFromVault,
+  deploymentName,
   deploymentPath,
   loadEnv,
   readDeployment,
@@ -84,9 +86,6 @@ function printStatus(): void {
   if (!guardian) console.log("GUARDIAN_MNEMONIC is unset: deploy and guardian commands need it.");
 }
 
-/** deployments/<name>.json: "devnet" on a local devnet, else the network name. */
-const deploymentName = (env: BrankasEnv) => (env.provider.kind === "yaci" ? "devnet" : env.network);
-
 function requireEnv(requireMnemonic = true): BrankasEnv {
   const result = loadEnv(undefined, { requireMnemonic });
   if (!result.ok) throw new BrankasError("CONFIG_INVALID", `Set in .env.local: ${result.missing.join(", ")}`);
@@ -139,9 +138,7 @@ const TX_COMMANDS = new Set(["deposit", "instant", "queue", "execute", "prune", 
 
 async function deploy(): Promise<void> {
   const env = requireEnv();
-  if (env.networkId === 1 && env.provider.kind !== "yaci") {
-    throw new BrankasError("CONFIG_INVALID", "deploy uses demo parameters; it is for testnets and devnets only");
-  }
+  checkDeployTarget(env);
   const name = deploymentName(env);
   // A devnet restarts from genesis, so its record is replaced; any other
   // network's record names a live vault and is never overwritten.

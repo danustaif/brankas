@@ -28,6 +28,27 @@ pbt samples="1000":
     node scripts/pbt-coverage.mjs "$report" || status=1
     exit $status
 
+# Markdown table of mem/cpu for every `control_*` adversarial test (the honest
+# baseline of each action), with the share of the per-tx limit (14M mem, 10G cpu).
+# Full-tx size and ex-units per action come from the devnet e2e log (`just
+# test-integration` at the root), which prints them for every submitted tx.
+budget:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    report=build/budget-report.json
+    mkdir -p build
+    aiken check -m control_ > "$report"
+    node -e '
+      const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+      const pct = (v, max) => (100 * v / max).toFixed(1) + "%";
+      console.log("| test | mem | cpu | mem % of 14M | cpu % of 10G |");
+      console.log("|---|---:|---:|---:|---:|");
+      for (const m of r.modules) for (const t of m.tests) {
+        if (!t.title.startsWith("control_") || !t.execution_units) continue;
+        const { mem, cpu } = t.execution_units;
+        console.log(`| ${t.title} | ${mem.toLocaleString("en")} | ${cpu.toLocaleString("en")} | ${pct(mem, 14e6)} | ${pct(cpu, 1e10)} |`);
+      }' "$report"
+
 clean:
     @rm -rf build/
     @rm -f plutus.json

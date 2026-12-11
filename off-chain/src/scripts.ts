@@ -198,15 +198,26 @@ export const PREPROD_PARAMS: Readonly<VaultParams> = Object.freeze({
   guardDelay: 0n,
   recoveryDelay: 600_000n,
   maxFee: 2n * ADA,
-  proposeTtl: 20_000n,
+  // One block every 20 s on average: 120 s leaves P(no block) near 0.3%
+  // (a 20 s window expires about half the time, BRK-AUD-06).
+  proposeTtl: 120_000n,
 });
 
-/** spec §4.5, "Devnet (e2e)" column. */
+/** spec §4.5, "Devnet (e2e)" column (blocks every second or so). */
 export const DEVNET_PARAMS: Readonly<VaultParams> = Object.freeze({
   ...PREPROD_PARAMS,
   interval: 300_000n,
   delay: 60_000n,
+  proposeTtl: 20_000n,
 });
+
+/**
+ * spec §7.4: what the reaction-time rule adds for Apply inclusion beyond
+ * `proposeTtl + guardDelay`: the runner's clock-skew wait (5 s), the Settings
+ * poll (2 s steps) and at least one public-network block (20 s on average)
+ * (BRK-AUD-16).
+ */
+export const APPLY_MARGIN_MS = 30_000n;
 
 /** VaultParams as JSON: times as numbers, lovelace as decimal strings. */
 export interface VaultParamsJson {
@@ -311,7 +322,8 @@ const HASH28 = /^[0-9a-f]{56}$/;
 /**
  * Reject parameters the scripts would refuse at register (spec §5.1 (1)),
  * the library would refuse (`fee_cap` needs `max_fee > 0`), or that break the
- * reaction-time rule `propose_ttl + guard_delay < delay` (spec §7.4).
+ * reaction-time rule `propose_ttl + guard_delay + APPLY_MARGIN_MS < delay`
+ * (spec §7.4).
  */
 export function validateVaultParams(p: VaultParams): void {
   const problems: string[] = [];
@@ -322,8 +334,8 @@ export function validateVaultParams(p: VaultParams): void {
   if (p.maxFee <= 0n) problems.push("maxFee must be > 0");
   if (p.guardDelay < 0n || p.recoveryDelay < 0n) problems.push("apply delays must be >= 0");
   if (p.proposeTtl <= 0n) problems.push("proposeTtl must be > 0");
-  if (p.proposeTtl + p.guardDelay >= p.delay) {
-    problems.push("proposeTtl + guardDelay must be < delay (spec §7.4)");
+  if (p.proposeTtl + p.guardDelay + APPLY_MARGIN_MS >= p.delay) {
+    problems.push(`proposeTtl + guardDelay + ${APPLY_MARGIN_MS} ms (Apply inclusion) must be < delay (spec §7.4)`);
   }
   for (const [k, v] of Object.entries(p)) {
     if (typeof v !== "bigint" || v > BigInt(Number.MAX_SAFE_INTEGER)) problems.push(`${k} out of range`);

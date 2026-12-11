@@ -33,10 +33,10 @@ Code and tests cite rules as `spec §N.M <rule>`, for example `// spec §5.5 Exe
 | — | User actions | §9 |
 | — | Queue entry lifecycle | §10 |
 | B1 to B10 | Invariants | §11 |
-| T1 to T14 | Threat model | §12 |
+| T1 to T20 | Threat model | §12 |
 | — | Trust assumptions | §13 |
 | ADV-01 to ADV-17 | Required tests | §14 |
-| A1 to A10, S1 to S5 | Amendments to the design doc | §15 |
+| A1 to A10, S1 to S5, BRK-AUD-01 to 17 | Amendments to the design doc and audit fixes | §15 |
 
 ## 1. Summary
 
@@ -80,7 +80,7 @@ The names in the "In code" column are used verbatim in code, tests and UI.
 | Role | In code | Who | Can | Cannot |
 |---|---|---|---|---|
 | Owner | `owner` (a `members` entry in Settings Members) | The user's everyday key | Spend within the per-period cap; create queue entries; Execute after the delay; Prune cancelled entries | Change vault policy; shorten the delay; withdraw while frozen or after cancellation |
-| Guardian | `guardian` | A separate key: hardware wallet, team mate, or service | Freeze, Unfreeze, cancel the queue through `cancel_before`; propose and apply a new `members` set after `recovery_delay` | Spend from the vault; redirect funds |
+| Guardian | `guardian` | A separate key: hardware wallet, team mate, or service | Freeze, Unfreeze, cancel the queue through `cancel_before`; propose and apply a new `members` set after `recovery_delay` | Spend from the vault directly. It is **not** a limited role: it can install its own key as `members` after `recovery_delay` (no owner veto), freeze for ever, or Close either Settings instance, which stops every vault Spend; in the MVP it is also the admin (T11, T19, T20) |
 | Admin | `admin` (smart wallet parameter) | Same key as the guardian in the MVP | `Mint`, `UpdatePermissions`, `Close` | Ordinary Spend. `Close` can send all funds anywhere, so the admin must be a cold key |
 | Watcher | `watcher` | Backend loop and guardian page | Read the queue and raise alerts for unknown recipients | Change anything on-chain |
 
@@ -202,12 +202,15 @@ fits the transaction budget (§13).
 | `delay` | 600 000 ms (10 min) | 60 000 ms (1 min) | 86 400 000 ms (24 h) |
 | `max_pending` | 5 | 5 | 8 |
 | `guard_delay` | 0 ms | 0 ms | 0 ms |
-| guardian propose TTL (off-chain) | 20 000 ms | 20 000 ms | 20 000 ms |
+| guardian propose TTL (off-chain, from now) | 120 000 ms | 20 000 ms | 120 000 ms |
 | `recovery_delay` | 600 000 ms | 600 000 ms | 172 800 000 ms (48 h) |
 | `max_fee` | 2 ADA | 2 ADA | 2 ADA |
 
 Every deployment must satisfy the reaction-time rule of §7.4:
-`propose_ttl + guard_delay + Apply inclusion < delay`.
+`propose_ttl + guard_delay + Apply inclusion < delay`, checked off-chain with 30 000 ms for
+Apply inclusion (`APPLY_MARGIN_MS`). On preprod and mainnet a block comes every 20 s on
+average, so a 20 s Propose window expires unincluded about half the time; 120 s leaves about
+0.3% (BRK-AUD-06). The devnet makes a block every second or so and keeps 20 s.
 
 ### 4.6 Transaction size and reference scripts
 
@@ -229,8 +232,11 @@ Uses the library's `withdrawal.reference_publish` with role `Spender`.
    `BrankasState` and equal `BrankasState { period: 0, acc_spend: 0, pending: [], next_id: 0 }`.
    The parameters must be valid: `interval > 0`, `max_instant >= 0`, `delay > 0`,
    `0 < max_pending <= 8`.
-2. **Unregister.** Allowed only when the script is leaving the wallet or is re-registered in
-   the same transaction (library rule; T10).
+2. **Unregister.** Allowed only when the script is leaving the wallet: listed in the
+   NFT-bearing wallet input and not in the wallet output (admin `UpdatePermissions` or
+   `Close`). Stricter than the library's `reference_publish`, which also accepts a
+   re-registration in the same transaction; a witness-free legacy registration satisfies that
+   inside any unsigned `Deposit` (T10, BRK-AUD-13). The same applies to `freeze_guard` (FG1).
 3. Any other certificate fails.
 
 ### 5.2 Withdraw: rules for every action
@@ -285,12 +291,17 @@ One transaction runs one action per vault: the ledger allows one withdrawal per 
 
 Conditions:
 
-1. `amount > 0`.
-2. `recipient.payment_credential != wallet` (S1, §15): a recipient at the vault's own payment
-   credential would let the continuation output count as the payout in Execute.
+1. `0 < amount <= 45 000 000 000 000 000` (the total lovelace supply). No entry can pay more,
+   and an unbounded integer could bloat the datum by kilobytes (BRK-AUD-02, BRK-AUD-05).
+2. `recipient.payment_credential` is a `VerificationKey` (BRK-AUD-14). Funds at a script
+   address belong to whoever its datum names, and Execute (4) fixes only the address, so the
+   Execute builder would choose the beneficiary of a payment the guardian approved. This also
+   excludes the vault's own credential (S1, §15), whose continuation output would count as
+   the payout in Execute. Instant may still pay a script.
 3. `recipient` is well formed (S3): its payment credential hash is 28 bytes, and its stake
-   credential is `None` or `Inline` with a 28-byte hash (`Pointer` is rejected). This bounds the
-   size of each entry, so `max_pending` bounds the datum (T6).
+   credential is `None` or `Inline` with a 28-byte hash (`Pointer` is rejected). With (1),
+   every field the owner chooses (`recipient`, `amount`) is size-bounded and the others come
+   from the transaction, so `max_pending` bounds the datum (T6).
 4. `length(next.pending) <= max_pending`.
 5. The new entry equals `entry` above field by field; the existing entries are unchanged and in
    order.
@@ -317,7 +328,8 @@ Conditions:
    UTxO at a script anyone can spend (for example another vault, re-created through its
    permissionless `Deposit`) must not count as the payout. A `VerificationKey` recipient's UTxOs
    can only be spent with its own signature, so nothing is subtracted and the recipient may fund
-   the fee from its own wallet.
+   the fee from its own wallet. Since Queue (2) admits key recipients only, the `Script` case
+   is defence in depth.
 5. `outflow >= amount` (A3): the vault itself funds the payout. A recipient funded from other
    inputs does not satisfy Execute. The instant part `outflow - amount` is therefore `>= 0`
    and is charged under `max_instant`.
@@ -346,7 +358,8 @@ A stateless withdraw-0 spender script, parameterized by `wallet`, `wallet_token_
 `guard_policy`, `guard_token`. It is independent of Brankas so any smart wallet can use it.
 
 - **FG1 — Publish.** `withdrawal.reference_publish` with role `Spender` and
-  `withdrawal.stateless_data_valid`: the registered `Data` is `0`.
+  `withdrawal.stateless_data_valid`: the registered `Data` is `0`. Unregistration only when
+  the script leaves the wallet, as §5.1 (2).
 - **FG2 — Withdraw.** `withdrawal.reference_withdraw` with role `Spender`: its `Data` stays `0`
   across the Spend.
 - **FG3 — Not frozen.** `GuardState` read as in G4 has `frozen == False`. A malformed value
@@ -403,6 +416,12 @@ because Settings Propose sets `next_apply >= upper + apply_delay`, and Apply nee
 `lower >= next_apply`. Every deployment requires `reaction < delay`, counted from the moment the
 watcher reports the entry. Devnet: `20 s + 0 + inclusion < 60 s`.
 
+Off-chain, the Propose is valid from 5 s before now (clock skew) until `propose_ttl` after now.
+If its output has not appeared 30 s after that upper bound, it expired unincluded and is built
+and sent again, up to four times; each such retry adds `propose_ttl + 30 s`. The vault
+parameters are refused unless `propose_ttl + guard_delay + 30 000 ms < delay` (§4.5,
+BRK-AUD-06, BRK-AUD-11, BRK-AUD-16).
+
 ### 7.5 Member rotation
 
 The guardian proposes a new `WalletConfig` on Settings Members and applies it after
@@ -430,9 +449,12 @@ NFT-bearing vault UTxO, which cannot be forged (T4).
 | Replace owner key | vault untouched | does not run | guardian (Propose then Apply on Settings Members) | none |
 | Change policy | `UpdatePermissions` | `publish` for each new script | admin | none |
 
-Every vault Spend also invokes `fee_cap`, `asset_allow_list` and `freeze_guard`. An Execute
-builder never spends inputs at a `Script` recipient's payment credential (Execute (4) would
-subtract them). Off-chain builders set both validity bounds explicitly and round them to slot boundaries before computing
+Every vault Spend also invokes `fee_cap`, `asset_allow_list` and `freeze_guard`. Each
+withdraw-0 withdraws the account's whole reward balance, read from the provider: the ledger
+takes only the whole balance, and a third party can credit one (T18, BRK-AUD-15). An owner
+action whose vault UTxO was spent first (for example by a third party's Deposit, T16) is
+fetched, built and sent again, up to three tries. Deploy checks that no withdraw-0 credential
+is registered before it submits the Mint (T17). Off-chain builders set both validity bounds explicitly and round them to slot boundaries before computing
 `created_at`, `period` and `release_after`, since the chain sees slot-aligned bounds.
 "Owner" in this table means the keys in Settings Members `current`, so builders take their
 default signers from it, not from the deploy-time owner. When a payout (Instant, or Execute
@@ -491,21 +513,27 @@ out of the vault, and anything larger gives the guardian `delay` to react.
 | T3 | Double satisfaction: one recipient output counted for two entries, or a recipient UTxO spent and re-created in the Execute transaction counted as the payout | Owner or attacker | One entry per Execute (B7, ADV-11); within one transaction every script withdrawal must belong to this vault (Execute (6), ADV-16); the recipient's net gain is measured (Execute (4), S4) | Mitigated |
 | T4 | Outside inputs fund outputs to disguise vault outflow | Owner-key holder | `outflow` counts only the NFT-bearing vault UTxO; queue lives in the datum (§8); Execute requires `outflow >= amount`; Queue rejects a recipient at the vault credential (S1) | Mitigated by design (ADV-13, "recipient funded externally") |
 | T5 | Validity-range games: backdating to reset the period or to release early | Owner-key holder | G1 (range in one period); `created_at = upper`; Execute uses `lower` | Mitigated, same pattern as the library (ADV-03, ADV-04) |
-| T6 | Datum bloat makes the vault unspendable | Owner-key holder | `max_pending <= 8`; each entry's recipient is a well-formed address (Queue (3), S3); guardian cancel then owner Prune | Mitigated. A full queue blocks new Queue until cancelled; Instant still works |
+| T6 | Datum bloat makes the vault unspendable | Owner-key holder | `max_pending <= 8`; each entry's recipient is a well-formed key address and its amount at most the lovelace supply (Queue (1) to (3), S3, BRK-AUD-02); guardian cancel then owner Prune | Mitigated. A full queue blocks new Queue until cancelled; Instant still works |
 | T7 | Hidden outflow through certificate deposits, proposals, treasury donations | Owner-key holder | G5 `no_hidden_outflows` | Mitigated (ADV-15) |
 | T8 | Inflated fee burns ADA | Owner-key holder | `fee_cap`. The fee counts in the outflow only when the vault funds it (G3), so the cap is the real bound | Mitigated |
 | T9 | Fake Settings Guard as reference input | Anyone | Settings located by `has_nft_strict` under the policy fixed in the parameters | Mitigated (ADV-14) |
-| T10 | Spender script unregistered out of band, bricking the vault | Anyone | `reference_publish` rejects unregistration unless the script leaves the wallet | Mitigated by the library |
-| T11 | Guardian or admin key leaks | Guardian-key holder | Outside the MVP guarantee; guardian and admin are separate cold keys. Roadmap: guardian multisig | Trust assumption |
+| T10 | Spender script unregistered out of band, bricking the vault or churning its stake deposit | Anyone | `reference_publish` rejects an unregistration that leaves the script unregistered. `brankas_policy` and `freeze_guard` accept unregistration only when the script leaves the wallet (§5.1 (2)). The library's `fee_cap`, `asset_allow_list` and `asset_deposit_allow_list` still accept an unregister plus witness-free re-register in an unsigned Deposit: the vault keeps working, only the stake deposit changes hands, and only gains anything if `keyDeposit` is lowered | Mitigated for Brankas scripts (BRK-AUD-13); library residual accepted |
+| T11 | Guardian or admin key leaks | Guardian-key holder | Outside the MVP guarantee. In the MVP guardian and admin are **one** cold key (§3.1, `admin = guardian`), distinct from the owner key: it can Close the vault and send everything anywhere, or rotate `members` to itself. Roadmap: guardian multisig, separate admin | Trust assumption |
 | T12 | Guardian inactive during an attack | Operations | Watcher; long production `delay`; notifications on the roadmap | Product risk, recorded in SECURITY.md |
 | T13 | Owner loses the key (not stolen) | Operations | Guardian proposes new `members`, applies after `recovery_delay` (§7.5) | Supported on-chain, UI on the roadmap |
-| T14 | Attacker races the owner to Execute a legitimate entry | Owner-key holder | No loss: the recipient fixed at Queue time still gains at least `amount` net (Execute (4)) | Accepted |
+| T14 | Attacker races the owner to Execute a legitimate entry | Owner-key holder | No loss: the key recipient fixed at Queue time still gains at least `amount` net (Execute (4)). Only key recipients can be queued (Queue (2)), so the output datum the attacker picks cannot change who owns the payout (BRK-AUD-14) | Accepted |
 | T15 | Dust tokens deposited until every Spend exceeds the execution budget | Anyone | Deposits accept lovelace only (`asset_deposit_allow_list`, S5) | Mitigated |
+| T16 | UTxO contention: unsigned zero-value Deposits re-create the vault UTxO so every owner Spend built on the old one fails | Anyone | Off-chain: owner actions refetch and rebuild on a spent-input error (§9). Guardian actions never touch the vault, queue entries never expire, no funds move, and the attacker pays a script fee per block | Accepted (BRK-AUD-03, BRK-AUD-07): inherent to permissionless Deposit; a minimum-deposit depositor would only raise the cost |
+| T17 | A third party registers a withdraw-0 credential (witness-free legacy certificate) before the vault Mint, so the Mint can never register it | Anyone | Deploy checks registration before the Mint and stops with `CREDENTIAL_REGISTERED`, the wallet seed unspent; the operator deploys again with new seeds. The hashes are public from the seeds transaction on, and the Mint itself is visible in the mempool, so this cannot be prevented off-chain | Accepted (BRK-AUD-04, BRK-AUD-08): no vault exists yet, no funds at risk; the attacker loses its stake deposit per attempt |
+| T18 | A third party credits a spender's reward account (pool deposit refund, governance deposit return), so a withdrawal of 0 is rejected by the ledger | Anyone | Builders withdraw the whole balance (§9). Anyone can sweep that balance through a Deposit; vault funds are untouched | Mitigated off-chain (BRK-AUD-15) |
+| T19 | Guardian key lost | Operations | None on-chain: guardian and admin are script parameters. Lost while frozen, the vault is locked for good (Unfreeze and Close both need that key); lost while unfrozen, the owner keeps Instant and Queue/Execute but nobody can cancel. Roadmap: guardian multisig, or an owner-plus-time escape hatch | Trust assumption, recorded in SECURITY.md |
+| T20 | Guardian Closes Settings Guard or Settings Members (burns the NFT) | Guardian-key holder | Every vault Spend then fails (`get_settings_datum`), and only the admin's Close recovers the funds. Never Close either Settings instance | Trust assumption, recorded in SECURITY.md |
 
 ## 13. Trust assumptions
 
-- Guardian and admin keys differ from the owner key and are kept cold. The admin can `Close`
-  and send all funds anywhere.
+- The guardian key (also the admin in the MVP) differs from the owner key, is kept cold and
+  is never lost: the admin can `Close` and send all funds anywhere, and nothing replaces a
+  lost guardian key (T11, T19).
 - `propose_ttl + guard_delay + Apply inclusion < delay` (§7.4), and the guardian follows the
   cancel rule of §7.3.
 - The library `settings` and `smart_wallet` are trusted, as in the library's own assumptions.
@@ -516,6 +544,11 @@ out of the vault, and anything larger gives the guardian `delay` to react.
   every Spend fails from roughly 35 to 50 policies on and only the admin's `Close` recovers.
 - Execute (6) forbids batching an Execute with withdraw-0 scripts that are not this vault's
   spenders. Accepted.
+- Anyone can spend and re-create the vault UTxO through Deposit (T16), and anyone can register
+  the vault's withdraw-0 credentials before the Mint (T17). Both are recoverable denial of
+  service that the off-chain tooling retries or reports.
+- Queue pays key addresses only (Queue (2)); a script payee is paid through an Instant or
+  through a key address that forwards.
 
 ## 14. Required tests
 
@@ -551,7 +584,8 @@ devnet end-to-end scenario lives in `off-chain/src/brankas.integration.test.ts` 
 Also required: unit "recipient funded externally" (Execute with `outflow < amount`, rejected;
 A3) and a positive control for every action. Tests for review findings are named after the
 finding (`brk_sec_01_*` recipient re-created in the Execute transaction, `brk_sec_02_*` dust
-deposit, `brk_sec_03_*` malformed recipient).
+deposit, `brk_sec_03_*` malformed recipient, `brk_aud_NN_*` for internal-audit finding
+BRK-AUD-NN, on-chain in `*.test.ak` and off-chain in `off-chain/src/**/*.test.ts`).
 
 ## 15. Amendments to the design doc
 
@@ -585,3 +619,21 @@ These decisions change or sharpen it; the sections above already include them.
 | S3 | `recipient` was only type-cast, so a Queue could store addresses of any size (oversized hashes, `Pointer` integers) that no output can match, bloating the datum | Queue requires 28-byte hashes and a `None` or `Inline` stake credential | §5.4 (3), T6 |
 | S4 | Execute counted gross outputs at the recipient. A recipient UTxO anyone can spend and re-create (any vault, through `Deposit`) satisfied the check while the vault's `amount` went elsewhere | Execute measures the recipient's net gain: inputs at a `Script` recipient's payment credential are subtracted | §5.5 (4), B7, T3, T14 |
 | S5 | With `depositors` empty anyone could add native tokens; every Spend must keep them (B9) and its cost grows until it exceeds the budget | `depositors` holds `asset_deposit_allow_list` with `allowed = []`: deposits carry lovelace only. As defence in depth, a deposit into another vault in the same transaction runs a foreign script withdrawal, which Execute (6) rejects | §4.1, §4.4, B9, T15 |
+
+**Fixes from the internal audit (BRK-AUD-01 to BRK-AUD-17).**
+
+| ID | Issue | Decision | Where |
+|---|---|---|---|
+| BRK-AUD-01 | Prune's G6 charge had no test | Tests with a Prune outflow: charged, over the cap, uncharged, drain, period roll-over | §5.6, B1 |
+| BRK-AUD-02, 05 | Queue `amount` was an unbounded integer | `amount <= 45 * 10^15` on-chain and off-chain | §5.4 (1), T6 |
+| BRK-AUD-03, 07 | Anyone can occupy the vault UTxO with unsigned zero-value Deposits | Accepted on-chain; owner actions rebuild on a spent input | §9, T16 |
+| BRK-AUD-04, 08 | Withdraw-0 credentials can be registered before the Mint | Accepted; deploy detects it before the Mint | §9, T17 |
+| BRK-AUD-06, 11 | The guardian Propose had about 15 s of validity and expired about half the time on public networks | TTL counted from now, 120 s on preprod; an expired Propose is sent again | §4.5, §7.4 |
+| BRK-AUD-09 | The guardian row overstated its limits; no threat for a lost guardian key | Role table, T11, T19, T20, SECURITY.md | §3.1, §12, §13 |
+| BRK-AUD-10 | Watcher reported an Execute as cancel plus Prune | A removed live entry is executed unless the balance did not fall by its amount | watcher (`events.ts`) |
+| BRK-AUD-12 | `PROVIDER=yaci` counted as a devnet | Devnet only with `INDEXER_URL`; deploy always refuses mainnet | CLI |
+| BRK-AUD-13 | An unsigned Deposit could unregister and re-register Brankas scripts | Unregistration only when the script leaves the wallet | §5.1 (2), FG1, T10 |
+| BRK-AUD-14 | Execute fixes the payout address, not its datum | Queue accepts key recipients only | §5.4 (2), T14 |
+| BRK-AUD-15 | A credited reward account stopped every withdraw-0 of 0 | Builders withdraw the whole balance | §9, T18 |
+| BRK-AUD-16 | The reaction-time check left out Apply inclusion | `proposeTtl + guardDelay + 30 000 ms < delay` | §4.5, §7.4 |
+| BRK-AUD-17 | No cap warning for a spend in a period's last poll interval | The watcher reads the datum's own period and `acc_spend` | watcher (`events.ts`) |

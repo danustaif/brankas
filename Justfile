@@ -58,6 +58,11 @@ test: build-on-chain test-on-chain test-off-chain test-integration
 pbt:
     @just -f on-chain/Justfile pbt 1000
 
+# Mem/cpu table of the `control_*` adversarial tests. Per-action full-tx size
+# and ex-units come from the devnet e2e log (`just test-integration`).
+budget:
+    @just -f on-chain/Justfile budget
+
 clean:
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean

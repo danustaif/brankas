@@ -20,9 +20,13 @@ export interface DiffOptions {
   knownRecipients?: Iterable<string>;
 }
 
-/** Instant use at or above 80% of `max_instant` in the view's period. */
+/**
+ * Instant use at or above 80% of `max_instant` in the period the datum last
+ * charged. Read from the datum, not from the poll time's period, so a spend
+ * in the last seconds of a period still warns (BRK-AUD-17).
+ */
 const capHot = (v: VaultView): boolean =>
-  v.period.maxInstant > 0n && v.period.used * 5n >= v.period.maxInstant * 4n;
+  v.period.maxInstant > 0n && v.charged.accSpend * 5n >= v.period.maxInstant * 4n;
 
 /** Not cancelled and less than 25% of `delay` left before release (ready counts). */
 const nearRelease = (e: PendingView, delay: bigint): boolean =>
@@ -38,9 +42,21 @@ export function diffVault(prev: VaultView, next: VaultView, opts: DiffOptions = 
   const before = new Map(prev.pending.map((e) => [e.id, e]));
   const after = new Map(next.pending.map((e) => [e.id, e]));
 
-  // spec §7.3: entries that were live in `prev` and fall under the new cancel_before.
+  // A removed entry that was live in `prev` was executed when `cancel_before`
+  // did not reach it, or when the balance fell by at least its amount. A
+  // raise and an Execute between two polls look like a cancel and a Prune
+  // otherwise (BRK-AUD-10). Hiding an Execute that way needs a deposit of the
+  // amount taken, which leaves the vault whole.
+  const balanceDrop = prev.balance - next.balance;
+  const executed = (e: PendingView): boolean =>
+    !after.has(e.id) &&
+    e.status !== "cancelled" &&
+    (e.createdAt >= next.cancelBefore || balanceDrop >= e.amount);
+
+  // spec §7.3: entries that were live in `prev`, fall under the new
+  // cancel_before and were not executed.
   const newlyCancelled = prev.pending.filter(
-    (e) => e.status !== "cancelled" && e.createdAt < next.cancelBefore,
+    (e) => e.status !== "cancelled" && e.createdAt < next.cancelBefore && !executed(e),
   );
   if (next.cancelBefore > prev.cancelBefore) {
     events.push({
@@ -52,11 +68,10 @@ export function diffVault(prev: VaultView, next: VaultView, opts: DiffOptions = 
   }
   for (const e of newlyCancelled) events.push({ type: "entry_cancelled", entry: after.get(e.id) ?? e });
 
-  // Removed entries: a cancelled one can only leave by Prune (spec §10), any other by Execute.
+  // Removed entries: executed (above) or pruned (spec §10).
   for (const e of prev.pending) {
     if (after.has(e.id)) continue;
-    const cancelled = e.createdAt < next.cancelBefore;
-    events.push({ type: cancelled ? "entry_pruned" : "entry_executed", entry: e });
+    events.push({ type: executed(e) ? "entry_executed" : "entry_pruned", entry: e });
   }
 
   for (const e of next.pending) {
@@ -71,12 +86,12 @@ export function diffVault(prev: VaultView, next: VaultView, opts: DiffOptions = 
     }
   }
 
-  if (capHot(next) && !(capHot(prev) && prev.period.end === next.period.end)) {
+  if (capHot(next) && !(capHot(prev) && prev.charged.period === next.charged.period)) {
     events.push({
       type: "cap_warning",
-      used: next.period.used,
+      used: next.charged.accSpend,
       maxInstant: next.period.maxInstant,
-      periodEnd: next.period.end,
+      periodEnd: next.charged.period,
     });
   }
   return events;

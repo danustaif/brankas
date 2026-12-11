@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { BrankasState, GuardState, Pending } from "../datum.js";
 import { type BrankasErrorCode, isBrankasError } from "../errors.js";
 import { DEVNET_PARAMS } from "../scripts.js";
-import { alignedRange, nextBrankasState, periodEnd, type StateContext } from "./state.js";
+import { alignedRange, MAX_LOVELACE, nextBrankasState, periodEnd, type StateContext } from "./state.js";
 
 // A devnet-like clock whose slots start 123 ms past each second, so a
 // slot-aligned time is visibly different from a round one.
@@ -178,6 +178,21 @@ describe("nextBrankasState (spec §5.2 to §5.6)", () => {
       "RECIPIENT_INVALID",
     );
     throwsCode(() => nextBrankasState(EMPTY, { type: "Queue", recipient: "not an address", amount: ADA }, ctx(range)), "RECIPIENT_INVALID");
+  });
+
+  it("brk_aud_02 / brk_aud_05: Queue refuses an amount over the total lovelace supply", () => {
+    expect(nextBrankasState(EMPTY, { type: "Queue", recipient: ALICE, amount: MAX_LOVELACE }, ctx(range)).pending[0]!.amount).toBe(MAX_LOVELACE);
+    throwsCode(() => nextBrankasState(EMPTY, { type: "Queue", recipient: ALICE, amount: MAX_LOVELACE + 1n }, ctx(range)), "AMOUNT_INVALID");
+    throwsCode(() => nextBrankasState(EMPTY, { type: "Queue", recipient: ALICE, amount: 2n ** 60_000n }, ctx(range)), "AMOUNT_INVALID");
+  });
+
+  it("brk_aud_14: Queue refuses a script recipient (its datum would be chosen at Execute)", () => {
+    throwsCode(
+      () => nextBrankasState(EMPTY, { type: "Queue", recipient: addr(true, h("e5")), amount: ADA }, ctx(range)),
+      "RECIPIENT_INVALID",
+    );
+    // Instant may still pay a script: it is immediate and capped.
+    expect(nextBrankasState(EMPTY, { type: "Instant" }, ctx(range, { outflow: ADA })).accSpend).toBe(ADA);
   });
 
   it("Execute removes the released entry, keeps the others in order and charges outflow - amount", () => {

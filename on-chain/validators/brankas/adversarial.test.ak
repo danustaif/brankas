@@ -8,9 +8,9 @@ use brankas/brankas_policy
 use brankas/freeze_guard
 use brankas/test_helpers.{
   alice, allow_list_hash, bob, brankas_hash, delay, deposit_allow_hash,
-  depositors, entry, external_input, fee_cap_hash, freeze_guard_hash,
-  guard_input, guard_policy, initial_state, interval_ms, max_instant,
-  max_pending, members_input, members_policy, output_reference, pay,
+  depositors, entry, external_input, fee_cap_hash, foreign_hash,
+  freeze_guard_hash, guard_input, guard_policy, initial_state, interval_ms,
+  max_instant, max_pending, members_input, members_policy, output_reference, pay,
   settings_token, spend_tx, spenders, state, unfrozen, vault_output, wallet_hash,
   wallet_output, wallet_token, with_outputs,
 }
@@ -810,4 +810,46 @@ test brk_sec_02_deposit_with_execute_rejected() fail {
     ],
   }
   spend(tx, Execute { id: 0 })
+}
+
+// ------------------------------------------- BRK-AUD-01 Prune drains vault
+
+/// `prune_tx` with `out` of the vault's 1_000 leaving to bob and `acc` as the
+/// next acc_spend.
+fn prune_out_tx(out: Int, acc: Int) -> Transaction {
+  spend_tx(
+    1_000,
+    1_000 - out,
+    1_500,
+    1_600,
+    state(2_000, 0, [entry(0, bob(), 500, 1_100), kept()], 2),
+    state(2_000, acc, [kept()], 2),
+    GuardState { frozen: False, cancel_before: 1_150 },
+  )
+    |> with_outputs([pay(bob(), out)])
+}
+
+test control_brk_aud_01_prune_with_charged_outflow() {
+  spend(prune_out_tx(100, 100), Prune)
+}
+
+test brk_aud_01_prune_drains_over_cap() fail {
+  spend(prune_out_tx(900, 900), Prune)
+}
+
+test brk_aud_01_prune_outflow_not_charged() fail {
+  spend(prune_out_tx(100, 0), Prune)
+}
+
+// --------------------------------- BRK-AUD-14 script recipient, datum at Execute
+
+test brk_aud_14_queue_to_datum_keyed_script() fail {
+  // The owner key queues a payment to an escrow-like script. At Execute the
+  // builder would choose the output datum, and with it the beneficiary.
+  let escrow = address.from_script(foreign_hash)
+  let e = Pending { ..queued(1_900), recipient: escrow }
+  spend(
+    queue_tx(state(2_000, 0, [e], 1), unfrozen()),
+    Queue { recipient: escrow, amount: 500 },
+  )
 }

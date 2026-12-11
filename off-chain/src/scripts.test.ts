@@ -8,6 +8,7 @@ import {
   brankasValidators,
   type BrankasPolicyParams,
   DEFAULT_WALLET_TOKEN_NAME,
+  APPLY_MARGIN_MS,
   DEVNET_PARAMS,
   findValidator,
   freezeGuardScript,
@@ -68,10 +69,10 @@ describe("Brankas scripts", () => {
   // Recompute after any on-chain change (the blueprint changes the hash).
   it.runIf(bundled)("matches the hashes Aiken computes for the same parameters", () => {
     expect(freezeGuardScript(PARAMS).hash).toBe(
-      "9d06c8a32f5d538c59159fbe86b0c7d6f480f87061c8571d63a192aa",
+      "30519ef3162d6593908d3d96c6135fb76570a5b86b3b28f18cb09eb5",
     );
     expect(brankasPolicyScript(PARAMS).hash).toBe(
-      "dcd69ff26051e5b7a77fd50ee72aa34a477424b42dda05fa947f65fe",
+      "f3a9bbc31c1ef71c111161c7550dfd842d9b961df73a7e9f34f60adc",
     );
   });
 
@@ -122,10 +123,18 @@ describe("vault parameters (spec §4.5, §5.1, §7.4)", () => {
   ])("rejects %o", (patch, msg) => {
     expect(() => validateVaultParams({ ...DEVNET_PARAMS, ...patch })).toThrow(msg);
   });
-  it("accepts the edges: maxPending 8, maxInstant 0, ttl + guard just under delay", () => {
+  it("accepts the edges: maxPending 8, maxInstant 0, ttl + guard + Apply margin just under delay", () => {
     expect(() =>
-      validateVaultParams({ ...DEVNET_PARAMS, maxPending: 8n, maxInstant: 0n, proposeTtl: 59_999n }),
+      validateVaultParams({ ...DEVNET_PARAMS, maxPending: 8n, maxInstant: 0n, proposeTtl: 60_000n - APPLY_MARGIN_MS - 1n }),
     ).not.toThrow();
+  });
+  it("brk_aud_16: leaves room for the Apply after propose_ttl + guard_delay", () => {
+    expect(() => validateVaultParams({ ...DEVNET_PARAMS, proposeTtl: 20_000n, delay: 20_001n })).toThrow(/spec §7.4/);
+    expect(() => validateVaultParams({ ...DEVNET_PARAMS, proposeTtl: 60_000n - APPLY_MARGIN_MS })).toThrow(/spec §7.4/);
+  });
+  it("brk_aud_06: a public-network Propose gets about six block intervals, devnet keeps 20 s", () => {
+    expect(PREPROD_PARAMS.proposeTtl).toBeGreaterThanOrEqual(120_000n);
+    expect(DEVNET_PARAMS.proposeTtl).toBe(20_000n);
   });
 });
 
