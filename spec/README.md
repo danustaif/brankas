@@ -9,8 +9,10 @@ against: if the code and the spec disagree, one of them is wrong.
 
 ## Conventions
 
-- One document per protocol or feature (e.g. `giftcard.md`). Add new ones next
+- One document per protocol or feature (e.g. `brankas.md`). Add new ones next
   to it and list them below.
+- Sections are numbered so code and tests can cite them, e.g.
+  `// spec §5.5 Execute (4)`.
 - Each document describes **actors**, **assets**, **validators** (parameters,
   datum, redeemer, and the rules they enforce), **transactions** (inputs,
   outputs, mint), and the **invariants** the protocol must keep.
@@ -21,5 +23,7 @@ against: if the code and the spec disagree, one of them is wrong.
 
 ## Documents
 
-- [`giftcard.md`](giftcard.md): the gift-card example protocol shipped with the
-  generated project. Replace it with your own protocol's spec.
+- [`brankas.md`](brankas.md): the Brankas vault: `brankas_policy` and
+  `freeze_guard` on top of the ContractsLibrary smart wallet and settings, with
+  rules G1 to G6, invariants B1 to B10, threat model T1 to T15 and the
+  amendments to the design doc.
