@@ -33,6 +33,17 @@ test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
     @just -f devnet/Justfile test
 
+# --- Deploy (preprod) ---
+# Create the demo vault on preprod and write deployments/preprod.json. Keys and
+# provider come from off-chain/.env.local (see off-chain/.env.example); the
+# guardian wallet pays (about 140 ADA, most of it locked in reference scripts).
+deploy-preprod: build-on-chain
+    @just -f off-chain/Justfile deploy-preprod
+
+# Print the markdown table of addresses and policy IDs in deployments/preprod.json.
+addresses:
+    @just -f off-chain/Justfile addresses preprod
+
 # --- Aggregate tasks ---
 build: build-on-chain build-off-chain
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'

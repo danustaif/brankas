@@ -2,7 +2,6 @@ import { existsSync } from "node:fs";
 
 import { config as loadDotenv } from "dotenv";
 import {
-  BlockfrostProvider,
   customNetwork,
   type IFetcher,
   MeshWallet,
@@ -10,110 +9,33 @@ import {
   YaciProvider,
 } from "@meshsdk/core";
 
-// Node-only helpers: reading configuration from the environment and wiring up
-// a provider + wallet. Importing this in a browser bundle would pull in
-// `node:fs` (via dotenv); frontends import the package root ("." →
-// ./scripts), which already carries the bundled blueprint, and build their own
-// BrowserWallet.
+import { type BrankasEnv, type ChainProvider, createProvider, type EnvResult, parseConfig } from "./config.js";
+import { BrankasError } from "./errors.js";
 
-const NETWORK_IDS = { preview: 0, preprod: 0, mainnet: 1 } as const;
-export type Network = keyof typeof NETWORK_IDS;
+// Node-only helpers: reading configuration from dotenv files and wiring up a
+// provider + wallet. Importing this in a browser bundle would pull in
+// `node:fs` (via dotenv); frontends import the package root ("."), which
+// already carries the bundled blueprint, and build their own BrowserWallet.
+// Provider selection itself lives in config.ts (pure, tested).
 
-// Demeter's Blockfrost-compatible API, authenticated by the key in the hostname.
-const demeterUrl = (network: Network, apiKey: string) =>
-  `https://${apiKey}.cardano-${network}.blockfrost-m1.demeter.run/api/v0`;
-
-// How this project reaches the chain. The choice is driven entirely by the
-// shared ../.env, which is the cardano-init interface contract's connection
-// seam — this code never names the tool that wrote it:
-//
-//   • INDEXER_URL set → a local devnet is up (e.g. Yaci DevKit). Use a
-//     YaciProvider against its Blockfrost-compatible API; no API key is
-//     needed, and the devnet's faucet (YACI_ADMIN_URL) can fund wallets.
-//   • INDEXER_URL absent → Demeter's Blockfrost-compatible API, which needs
-//     DEMETER_API_KEY.
-export type ChainProvider = BlockfrostProvider | YaciProvider;
-
-export type ProviderConfig =
-  | { kind: "yaci"; url: string; adminUrl?: string }
-  | { kind: "blockfrost"; url: string };
-
-export type BrankasEnv = {
-  network: Network;
-  networkId: 0 | 1;
-  provider: ProviderConfig;
-  mnemonic: string[];
-};
-
-export type EnvResult =
-  | { ok: true; env: BrankasEnv }
-  | { ok: false; missing: string[] };
+export * from "./config.js";
+export * from "./deployment.js";
 
 /**
  * Load configuration from the environment. Reads the given dotenv files (the
- * shared `../.env` for CARDANO_NETWORK + the infrastructure connection details,
- * and the gitignored `.env.local` for secrets) without overriding anything
- * already set in `process.env`.
- *
- * Connecting to a local devnet (INDEXER_URL set): requires MNEMONIC.
- * Connecting to Demeter (INDEXER_URL absent): requires DEMETER_API_KEY and
- * MNEMONIC. CARDANO_NETWORK is optional (preview | preprod | mainnet;
- * default preprod).
+ * shared `../.env` for CARDANO_NETWORK + the devnet connection details, and
+ * the gitignored `.env.local` for secrets) without overriding anything already
+ * set in `process.env`, then applies `parseConfig` (see config.ts for the
+ * provider precedence).
  */
 export function loadEnv(
   envFiles = ["../.env", ".env.local", ".env"],
+  options: { requireMnemonic?: boolean } = {},
 ): EnvResult {
   for (const path of envFiles) {
     if (existsSync(path)) loadDotenv({ path, override: false });
   }
-
-  const network = ((process.env.CARDANO_NETWORK ?? "").trim() || "preprod") as Network;
-  const mnemonicRaw = process.env.MNEMONIC ?? "";
-  const indexerUrl = (process.env.INDEXER_URL ?? "").trim();
-
-  const missing: string[] = [];
-  if (!(network in NETWORK_IDS))
-    missing.push("CARDANO_NETWORK (one of preview|preprod|mainnet)");
-
-  // The connection seam: a local devnet (INDEXER_URL) wins over Demeter.
-  let provider: ProviderConfig;
-  if (indexerUrl) {
-    const adminUrl = (process.env.YACI_ADMIN_URL ?? "").trim();
-    provider = { kind: "yaci", url: indexerUrl, adminUrl: adminUrl || undefined };
-  } else {
-    const apiKey = (process.env.DEMETER_API_KEY ?? "").trim();
-    if (!apiKey) missing.push("DEMETER_API_KEY (or start a local devnet: INDEXER_URL)");
-    provider = {
-      kind: "blockfrost",
-      url: demeterUrl(network in NETWORK_IDS ? network : "preprod", apiKey),
-    };
-  }
-
-  // A signing wallet is needed in both modes.
-  if (!mnemonicRaw.trim()) missing.push("MNEMONIC");
-  if (missing.length > 0) return { ok: false, missing };
-
-  return {
-    ok: true,
-    env: {
-      network,
-      networkId: NETWORK_IDS[network],
-      provider,
-      mnemonic: mnemonicRaw.trim().split(/\s+/),
-    },
-  };
-}
-
-/** Construct the chain provider described by the resolved environment. */
-export function createProvider(config: ProviderConfig): ChainProvider {
-  if (config.kind === "yaci") {
-    // Two-arg form wires up the faucet/topup admin API when available.
-    return config.adminUrl
-      ? new YaciProvider(config.url, config.adminUrl)
-      : new YaciProvider(config.url);
-  }
-  // A URL (not a project id) selects Mesh's custom-endpoint mode.
-  return new BlockfrostProvider(config.url);
+  return parseConfig(process.env, options);
 }
 
 /**
@@ -144,7 +66,7 @@ export async function resolveNetwork(
   const slot = Number(block?.slot);
   const time = Number(block?.time);
   if (!Number.isFinite(slot) || !Number.isFinite(time)) {
-    throw new Error("The devnet returned no latest block to derive its slot timing");
+    throw new BrankasError("CONFIG_INVALID", "The devnet returned no latest block to derive its slot timing");
   }
   return customNetwork({
     name: "devnet",
@@ -213,7 +135,34 @@ export async function waitForTx(
     }
     await wait(2000);
   }
-  throw new Error(`tx ${txHash} was not confirmed in time`);
+  throw new BrankasError("TX_TIMEOUT", `tx ${txHash} was not confirmed in time`);
+}
+
+/**
+ * Wait until every input of a submitted tx is spent: none is still listed at
+ * its address. On a Yaci DevKit devnet in yano-only mode, the node lists some
+ * transactions (the vault Spends among them) under a different hash than the
+ * one of the body that was signed and submitted, so `waitForTx` never finds
+ * them; their inputs are spent all the same.
+ */
+export async function waitForInputsSpent(
+  provider: ChainProvider,
+  inputs: readonly { txHash: string; outputIndex: number; address: string }[],
+  timeoutMs = 180_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  const addresses = [...new Set(inputs.map((i) => i.address))];
+  while (Date.now() < deadline) {
+    try {
+      const unspent = (await Promise.all(addresses.map((a) => provider.fetchAddressUTxOs(a)))).flat();
+      if (!inputs.some((i) => unspent.some((u) => u.input.txHash === i.txHash && u.input.outputIndex === i.outputIndex)))
+        return;
+    } catch {
+      // the indexer is catching up
+    }
+    await wait(2000);
+  }
+  throw new BrankasError("TX_TIMEOUT", `inputs of the tx spending ${inputs[0]?.txHash}#${inputs[0]?.outputIndex} were not spent in time`);
 }
 
 /**
@@ -229,7 +178,7 @@ export async function waitUntil(
   if (ms > 0) await wait(ms);
   const deadline = Date.now() + timeoutMs;
   while ((await chainTime(provider)) < time) {
-    if (Date.now() > deadline) throw new Error("the chain did not advance in time");
+    if (Date.now() > deadline) throw new BrankasError("TX_TIMEOUT", "the chain did not advance in time");
     await wait(2000);
   }
 }

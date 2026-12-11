@@ -30,5 +30,57 @@ test: _install
 dev: _install
     npm run start
 
+# --- Vault CLI (src/cli.ts) ---
+# Keys live in .env.local (gitignored): MNEMONIC is the owner, GUARDIAN_MNEMONIC
+# the guardian (and vault admin). With INDEXER_URL set in ../.env (a running
+# devnet) every command targets that devnet and deployments/devnet.json;
+# otherwise CARDANO_NETWORK and PROVIDER pick the network (see .env.example).
+# Amounts are lovelace, or ADA with an "ada" suffix (40ada, 1.5ada).
+
+# Environment readiness and the bundled validators.
+status: _install
+    @npm run --silent start -- status
+
+# Publish the reference scripts and create the vault (the guardian pays), then
+# write deployments/<network>.json.
+deploy: _install
+    @npm run --silent start -- deploy
+
+# Deploy the demo vault on preprod, ignoring a running devnet.
+deploy-preprod: _install
+    @INDEXER_URL= CARDANO_NETWORK=preprod npm run --silent start -- deploy
+
+# Balance, period cap, queue and guard state of the deployed vault.
+show: _install
+    @npm run --silent start -- show
+
+# Markdown table of addresses and policy IDs from deployments/<network>.json.
+addresses network="preprod": _install
+    @npx --no-install tsx src/cli.ts addresses {{network}}
+
+deposit amount: _install
+    @npm run --silent start -- deposit {{amount}}
+
+instant recipient amount: _install
+    @npm run --silent start -- instant {{recipient}} {{amount}}
+
+queue recipient amount: _install
+    @npm run --silent start -- queue {{recipient}} {{amount}}
+
+execute id: _install
+    @npm run --silent start -- execute {{id}}
+
+prune: _install
+    @npm run --silent start -- prune
+
+freeze: _install
+    @npm run --silent start -- freeze
+
+unfreeze: _install
+    @npm run --silent start -- unfreeze
+
+cancel-all: _install
+    @npm run --silent start -- cancel-all
+
 clean:
     @rm -rf node_modules dist

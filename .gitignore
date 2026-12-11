@@ -28,5 +28,7 @@ Thumbs.db
 # (blueprint/plutus.json is the committed one)
 devnet/logs/
 devnet/.yaci-devnet.log
+# A devnet deployment dies with its devnet
+deployments/devnet.json
 on-chain/plutus.json
 devnet/yaci-cli.history

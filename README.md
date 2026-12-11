@@ -71,4 +71,24 @@ The active network is controlled by a single variable — `CARDANO_NETWORK` in [
 ```bash
 CARDANO_NETWORK=preview
 ```
-To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task. Public networks also require a [Demeter](https://demeter.run) API key for that network (`DEMETER_API_KEY`) — set it alongside `CARDANO_NETWORK` in `.env`.
+To target a different network, edit that one line to `preview`, `preprod`, or `mainnet` and re-run your component's `just` task.
+
+Keys and the chain provider for public networks go in `off-chain/.env.local` (gitignored; copy [`off-chain/.env.example`](off-chain/.env.example)): `PROVIDER` (`demeter`, `blockfrost`, `koios` or `yaci`), `PROVIDER_KEY` (the Demeter API key, Blockfrost project id or Koios token for that network), `MNEMONIC` (the owner) and `GUARDIAN_MNEMONIC` (the guardian, also the vault admin; it must be a different key from the owner). When `INDEXER_URL` is set in `.env` by a running devnet, that devnet is used instead.
+
+## Vault CLI
+
+The off-chain recipes drive one demo vault recorded in `deployments/<network>.json` (`devnet` when a local devnet is running). Run them with `just -f off-chain/Justfile <recipe>`:
+
+| Recipe | What it does | Signs |
+|---|---|---|
+| `deploy` | publish the reference scripts, launch both Settings and mint the vault, then write `deployments/<network>.json` | guardian |
+| `show` | balance, instant cap left in the period, queue with statuses, guard state | none |
+| `addresses [network]` | markdown table of addresses, policy ids and reference-script UTxOs | none |
+| `deposit <amount>` | add lovelace to the vault | owner |
+| `instant <recipient> <amount>` | pay at once, within `max_instant` per period | owner |
+| `queue <recipient> <amount>` | queue a withdrawal released after `delay` | owner |
+| `execute <id>` | pay a released queue entry | owner |
+| `prune` | drop cancelled queue entries | owner |
+| `freeze`, `unfreeze`, `cancel-all` | guardian operations (Propose, then Apply) | guardian |
+
+Amounts are lovelace, or ADA with an `ada` suffix (`40ada`, `1.5ada`). From the root, `just deploy-preprod` builds the validators and deploys on preprod, and `just addresses` prints the preprod table. Transaction commands refuse a deployment record that no longer matches the bundled blueprint (`DEPLOYMENT_INVALID`); redeploy after changing a validator.

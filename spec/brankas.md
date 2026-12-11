@@ -434,6 +434,12 @@ Every vault Spend also invokes `fee_cap`, `asset_allow_list` and `freeze_guard`.
 builder never spends inputs at a `Script` recipient's payment credential (Execute (4) would
 subtract them). Off-chain builders set both validity bounds explicitly and round them to slot boundaries before computing
 `created_at`, `period` and `release_after`, since the chain sees slot-aligned bounds.
+"Owner" in this table means the keys in Settings Members `current`, so builders take their
+default signers from it, not from the deploy-time owner. When a payout (Instant, or Execute
+of an entry) is under the min UTxO of its output, the payer tops that output up; the vault
+outflow stays the amount, so Instant charges and Execute (4)/(5) are unchanged. A Spend
+whose continuation would fall under its own min UTxO is refused off-chain, since a Spend
+cannot add lovelace to the vault.
 
 ## 10. Queue entry lifecycle
 
