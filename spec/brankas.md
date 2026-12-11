@@ -219,6 +219,12 @@ A Spend carries the vault script and four spender scripts. Inline witnesses can 
 builder spends through those references. `just budget` records execution units **and**
 transaction size per action.
 
+The reference-script outputs sit at the address of the native script `sig(guardian)` (M1), not
+at the guardian's wallet address, so no wallet's coin selection spends them by accident. Their
+min-UTxO deposit (about 117 ADA for the eight scripts) is not burnt: once the vault is retired,
+the guardian reclaims it with `reclaim-refs`. Reclaiming while the vault is live stops every
+builder until someone publishes the scripts again; the bytes are public, so the owner can.
+
 ## 5. `brankas_policy`
 
 A stateful, wallet-parameterized withdraw-0 spender script with two handlers: `publish` and
@@ -549,6 +555,10 @@ out of the vault, and anything larger gives the guardian `delay` to react.
   service that the off-chain tooling retries or reports.
 - Queue pays key addresses only (Queue (2)); a script payee is paid through an Instant or
   through a key address that forwards.
+- The guardian can reclaim the reference scripts (M1), which stops the vault's transactions
+  until they are published again. This is no more than the guardian's freeze already allows.
+- The web backend (M2, M3) holds no key: the vault creator's and the guardian's wallets sign
+  every transaction and every guardian setting change in the browser.
 
 ## 14. Required tests
 
@@ -637,3 +647,12 @@ These decisions change or sharpen it; the sections above already include them.
 | BRK-AUD-15 | A credited reward account stopped every withdraw-0 of 0 | Builders withdraw the whole balance | §9, T18 |
 | BRK-AUD-16 | The reaction-time check left out Apply inclusion | `proposeTtl + guardDelay + 30 000 ms < delay` | §4.5, §7.4 |
 | BRK-AUD-17 | No cap warning for a spend in a period's last poll interval | The watcher reads the datum's own period and `acc_spend` | watcher (`events.ts`) |
+
+**Additions for multi-user use through the web (2026-12-12).**
+
+| ID | Issue | Decision | Where |
+|---|---|---|---|
+| M1 | Reference scripts were locked under a never-valid native script, burning about 117 ADA per vault | Lock them under `sig(guardian)`; `reclaim-refs` returns the deposit to the guardian once the vault is retired | §4.6, §13 |
+| M2 | Vaults could only be created from the CLI, so the web served one demo vault | The web creates vaults: the guardian connects a wallet, gives the owner address and parameters, and signs the six deploy transactions of §4.1 one by one; the backend builds each one and registers the vault after the Mint | §4.1, backend |
+| M3 | Anyone could change a vault's known-recipient list or acknowledge its alerts | Both writes carry a CIP-8 signature by the vault's guardian key over `brankas:<action>:<vault id>:<body hash>:<time>`, valid for 5 minutes and accepted once | backend, §13 |
+

@@ -1,4 +1,4 @@
-import { type NativeScript, output, type PartEntry, serializeNativeScript } from "@meshsdk/core";
+import { guard, type NativeScript, output, type PartEntry, serializeNativeScript, spend } from "@meshsdk/core";
 
 import type { Deployment } from "../deployment.js";
 import { BrankasError } from "../errors.js";
@@ -9,15 +9,18 @@ import type { RefScripts } from "./common.js";
 // so the Mint, Spend and Deposit transactions stay under 16 KB.
 
 /**
- * Lock of the reference-script outputs: a native script valid only before
- * slot 0, so it can never be satisfied and the reference scripts can never be
- * spent (or swept up by a wallet's coin selection).
+ * Lock of the reference-script outputs (spec §4.6, M1): the native script
+ * `sig(guardian)`. Its address is not the guardian's wallet address, so no
+ * wallet's coin selection sweeps the scripts up, and only the guardian can
+ * reclaim their min-UTxO deposit (`reclaimReferenceParts`).
  */
-export const REFERENCE_LOCK_SCRIPT: NativeScript = { type: "before", slot: "0" };
+export function referenceLockScript(guardian: string): NativeScript {
+  return { type: "sig", keyHash: guardian };
+}
 
-/** Address of `REFERENCE_LOCK_SCRIPT` on `networkId`. */
-export function referenceLockAddress(networkId: 0 | 1): string {
-  return serializeNativeScript(REFERENCE_LOCK_SCRIPT, undefined, networkId).address;
+/** Address of `referenceLockScript(guardian)` on `networkId`. */
+export function referenceLockAddress(networkId: 0 | 1, guardian: string): string {
+  return serializeNativeScript(referenceLockScript(guardian), undefined, networkId).address;
 }
 
 /**
@@ -59,13 +62,13 @@ export function referenceBatches(
 
 /**
  * One output per script, holding it as a reference script at `address`
- * (default: the unspendable `referenceLockAddress`) with the minimum lovelace.
+ * (default: the guardian's `referenceLockAddress`) with the minimum lovelace.
  * Each output is labelled with the script name.
  */
 export function publishReferenceParts(
   vault: VaultScripts,
   names: readonly VaultScriptName[],
-  address: string = referenceLockAddress(vault.config.networkId),
+  address: string = referenceLockAddress(vault.config.networkId, vault.config.guardian),
 ): PartEntry[] {
   return names.map((name) =>
     output({
@@ -95,4 +98,17 @@ export function withRefScripts(d: Deployment, refs: RefScripts): Deployment {
     if (ref) scripts[name] = { ...scripts[name], refScript: { txHash: ref.txHash, outputIndex: ref.outputIndex } };
   }
   return { ...d, scripts };
+}
+
+/**
+ * Spend the reference-script outputs back to the guardian (spec §4.6, M1).
+ * Every vault transaction needs them, so this retires the vault's builders
+ * until the scripts are published again. The guardian wallet pays and signs.
+ */
+export function reclaimReferenceParts(guardian: string, refs: RefScripts): PartEntry[] {
+  const script = referenceLockScript(guardian);
+  const outs = VAULT_SCRIPT_NAMES.flatMap((n) => (refs[n] ? [refs[n]] : []));
+  if (outs.length === 0) throw new BrankasError("DEPLOYMENT_INVALID", "No reference scripts recorded");
+  // The `sig` key as a required signer, so the fee counts its witness.
+  return [...outs.map((utxo) => spend.native({ utxo, script })), guard.pubKey({ keyHash: guardian })];
 }

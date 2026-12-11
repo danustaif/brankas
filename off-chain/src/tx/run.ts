@@ -45,7 +45,7 @@ import {
   proposeMembersParts,
   type SettingsName,
 } from "./guardian.js";
-import { publishReferenceParts, referenceBatches } from "./reference.js";
+import { publishReferenceParts, reclaimReferenceParts, referenceBatches } from "./reference.js";
 import { alignedRange, periodEnd, type TimeRange } from "./state.js";
 import {
   depositParts,
@@ -372,6 +372,16 @@ export async function deployVault(ctx: TxContext, args: DeployVaultArgs): Promis
     await submitParts(ctx, "mint", mintVaultParts(vaultCtx, args.lovelace === undefined ? {} : { lovelace: args.lovelace })),
   );
   return { ...vaultCtx, refs: published.refs, txs, sizes };
+}
+
+/**
+ * Return the reference-script deposit to the guardian (spec §4.6, M1). The
+ * vault's transactions stop working until the scripts are published again,
+ * so this is for a retired vault. `ctx.wallet` must be the guardian's.
+ */
+export async function reclaimReferenceScripts(ctx: TxContext, vaultCtx: VaultContext): Promise<Submitted> {
+  if (!vaultCtx.refs) throw new BrankasError("DEPLOYMENT_INVALID", "No reference scripts recorded");
+  return submitParts(ctx, "reclaimRefs", reclaimReferenceParts(vaultCtx.vault.config.guardian, vaultCtx.refs));
 }
 
 // ------------------------------------------------------------------- vault

@@ -30,6 +30,7 @@ import {
   freeze,
   prune,
   queueWithdrawal,
+  reclaimReferenceScripts,
   refScriptsOf,
   spendInstant,
   type TxContext,
@@ -56,6 +57,8 @@ const USAGE = `Usage: npm start -- <command> [args]
   execute <id>                   pay a released queue entry (owner)
   prune                          drop cancelled queue entries (owner)
   freeze | unfreeze | cancel-all guardian operations (Propose, then Apply)
+  reclaim-refs                   return the reference-script deposit to the guardian;
+                                 the vault stops working until they are published again
 
 Amounts are lovelace, or ADA with an "ada" suffix (40ada, 1.5ada).`;
 
@@ -134,7 +137,7 @@ const vaultContextOf = (d: Deployment): VaultContext => ({
 });
 
 /** Commands that submit a transaction (they need the keys and a deployment). */
-const TX_COMMANDS = new Set(["deposit", "instant", "queue", "execute", "prune", "freeze", "unfreeze", "cancel-all"]);
+const TX_COMMANDS = new Set(["deposit", "instant", "queue", "execute", "prune", "freeze", "unfreeze", "cancel-all", "reclaim-refs"]);
 
 async function deploy(): Promise<void> {
   const env = requireEnv();
@@ -225,6 +228,9 @@ async function main(argv: string[]): Promise<void> {
       break;
     case "cancel-all":
       sent = await cancelAll(await chain(env, "guardian"), vaultCtx);
+      break;
+    case "reclaim-refs":
+      sent = await reclaimReferenceScripts(await chain(env, "guardian"), vaultCtx);
       break;
     default:
       throw new BrankasError("ARG_INVALID", `Unknown command "${command}"`);

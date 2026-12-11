@@ -82,5 +82,10 @@ unfreeze: _install
 cancel-all: _install
     @npm run --silent start -- cancel-all
 
+# Return the reference-script deposit (about 117 ADA) to the guardian. The
+# vault stops working until the scripts are published again (spec §4.6, M1).
+reclaim-refs: _install
+    @npm run --silent start -- reclaim-refs
+
 clean:
     @rm -rf node_modules dist

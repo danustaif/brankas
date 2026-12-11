@@ -43,6 +43,7 @@ import { MAX_TX_SIZE, type RefScripts, SPENDER_NAMES, type VaultContext } from "
 import { launchGuardParts, launchMembersParts, mintVaultParts } from "./create.js";
 import {
   publishReferenceParts,
+  reclaimReferenceParts,
   REFERENCE_BATCH_BYTES,
   referenceBatches,
   referenceLockAddress,
@@ -441,12 +442,34 @@ describe.runIf(bundled)("reference scripts (spec §4.6, A8)", () => {
     }
   });
 
-  it("publishes each script as a reference script at the unspendable lock address", () => {
+  it("publishes each script as a reference script at the guardian's lock address", () => {
     const parts = publishReferenceParts(vault, ["fee_cap", "brankas_policy"]);
     const outs = ofKind(parts, "output");
     expect(outs.map((o) => o.label)).toEqual(["fee_cap", "brankas_policy"]);
-    for (const o of outs) expect(at(o, "output", "address")).toBe(referenceLockAddress(0));
+    for (const o of outs) expect(at(o, "output", "address")).toBe(referenceLockAddress(0, vault.config.guardian));
     expect(outs.every((o) => at(o, "output", "script_ref") !== undefined)).toBe(true);
+  });
+
+  it("locks reference scripts away from the guardian's wallet address (M1)", () => {
+    const lock = referenceLockAddress(0, vault.config.guardian);
+    expect(lock).not.toBe(keyAddress(vault.config.guardian));
+    expect(lock).not.toBe(referenceLockAddress(0, vault.config.owner));
+  });
+
+  it("reclaims every recorded reference script with the guardian's native script (M1)", async () => {
+    const refs = fakeRefs();
+    const parts = reclaimReferenceParts(vault.config.guardian, refs);
+    expect(ofKind(parts, "spend")).toHaveLength(VAULT_SCRIPT_NAMES.length);
+    const lock = referenceLockAddress(0, vault.config.guardian);
+    const known = VAULT_SCRIPT_NAMES.map((n) => utxo(refs[n]!, lock, { lovelace: 15n * ADA }));
+    const guardianAddress = keyAddress(vault.config.guardian);
+    const built = await buildParts(
+      { builder: offlineBuilder(), wallet: { changeAddress: guardianAddress, utxos: [utxo(txIn("8"), guardianAddress, { lovelace: 10n * ADA })] } },
+      parts,
+      { knownUtxos: known },
+    );
+    expect(built.signers.keyHashes).toContain(vault.config.guardian);
+    expect(() => reclaimReferenceParts(vault.config.guardian, {})).toThrow(/No reference scripts/);
   });
 
   it("records and reads back reference UTxOs in a deployment", () => {
@@ -475,7 +498,7 @@ const offlineBuilder = () =>
  * at the measured minimum), so `fee_cap` passes at the real fee.
  */
 async function offlineBuild(ctx: VaultContext, parts: PartEntry[], extra: UTxO[], feeCap?: bigint) {
-  const lock = referenceLockAddress(0);
+  const lock = referenceLockAddress(0, ctx.vault.config.guardian);
   const refUtxos = VAULT_SCRIPT_NAMES.map((n) => ({
     txHash: ctx.refs![n]!.txHash,
     outputIndex: ctx.refs![n]!.outputIndex,
