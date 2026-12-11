@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: aiken-lang/setup-aiken@v1.0.4
+        with:
+          version: v1.1.24
+      - uses: extractions/setup-just@v4
+      - run: npm ci --no-fund --no-audit
+      - run: just build
+      - run: just -f on-chain/Justfile fmt-check
+      # The devnet end-to-end (`just test-integration`, Yaci DevKit) runs locally
+      # as part of `just test`; CI runs every other suite.
+      - run: just test-on-chain test-off-chain test-backend
