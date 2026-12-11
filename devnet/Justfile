@@ -11,10 +11,17 @@
 #               test against it, then tears it down — all in one command, no
 #               `just dev` needed first. If yaci-devkit isn't installed it skips
 #               and passes, so CI without it stays green.
-#   just dev    start a PERSISTENT devnet (for iterating with off-chain
-#               create/redeem) and write its connection details into ../.env
+#   just dev    start a PERSISTENT devnet (for iterating on off-chain
+#               Brankas transactions) and write its connection details into ../.env
 #               (INDEXER_URL / INDEXER_PORT / YACI_ADMIN_URL). Off-chain
 #               components read those and connect automatically.
+
+# Run Yaci's native Yano node only. The default `companion` mode hands over to
+# a Haskell cardano-node that Yaci ships as an x86_64 binary, which fails on
+# Apple Silicon without Rosetta ("Bad CPU type in executable"). yaci-cli is a
+# Spring Boot app, so NODEMODE overrides its `nodeMode` property. Set
+# NODEMODE=companion to use the Haskell node.
+export NODEMODE := env("NODEMODE", "yano-only")
 
 build:
     @echo "Nothing to build — Yaci DevKit is a runtime devnet."

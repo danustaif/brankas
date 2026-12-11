@@ -1,7 +1,7 @@
 {
-  "name": "brankas-off-chain",
+  "name": "@brankas/off-chain",
   "version": "0.0.0",
-  "description": "Off-chain GiftCard + contracts-library Settings bindings for brankas — importable as a library",
+  "description": "Off-chain Brankas vault bindings (MeshJS + contracts-library) \u2014 importable as a library",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",

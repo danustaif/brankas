@@ -50,15 +50,9 @@ just test-off-chain
 
 ## contracts-library (beta)
 
-The gift card is gated by a **Settings** instance from IOG's [contracts-library](https://github.com/input-output-hk/contracts-library): while its `pause_protocol` flag is `true`, no gift card can be redeemed. The Settings validator ships precompiled in `@contracts-library/meshjs`, so it isn't in `blueprint/plutus.json`. Drive it from the off-chain component, launching Settings before creating any gift card:
+Brankas is a vault built on IOG's [contracts-library](https://github.com/input-output-hk/contracts-library) (see [`spec/brankas.md`](spec/brankas.md)). A vault is a library **smart wallet** whose Spend invokes four spender scripts: the library's `fee_cap` and `asset_allow_list`, and this project's `brankas_policy` (per-period instant cap plus a delayed withdrawal queue) and `freeze_guard`. Deposits run the library's `asset_deposit_allow_list`. Two library **Settings** instances owned by the guardian hold the owner keys (Settings Members) and the `GuardState { frozen, cancel_before }` (Settings Guard).
 
-```bash
-just -f off-chain/Justfile settings-init          # launch Settings (unpaused); saves settings.json
-just -f off-chain/Justfile create <name> <lovelace>
-just -f off-chain/Justfile pause                  # redeeming now fails
-just -f off-chain/Justfile unpause
-just -f off-chain/Justfile redeem <create-tx-hash>
-```
+Only `brankas_policy` and `freeze_guard` are built here and land in `blueprint/plutus.json`. The smart wallet, the other withdrawal scripts and the Settings validator ship precompiled in `@contracts-library/meshjs`; `off-chain/src/scripts.ts` applies parameters to the two Brankas validators.
 
 The library is pre-release and not audited: its behavior and script hashes may change between v0.x versions.
 
