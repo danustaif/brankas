@@ -1,12 +1,9 @@
 # On-chain component (Aiken + contracts-library, beta)
 # Part of brankas
 #
-# The Settings validator the gift card reads is not built here: it ships
-# precompiled in @contracts-library/meshjs. Deploy and update it from the
-# off-chain component (from the project root):
-#   just -f off-chain/Justfile settings-init
-#   just -f off-chain/Justfile pause
-#   just -f off-chain/Justfile unpause
+# Builds `brankas_policy` and `freeze_guard` (validators/brankas/). The smart
+# wallet, the library withdrawal scripts and the Settings validator are not
+# built here: they ship precompiled in @contracts-library/meshjs.
 
 build:
     @aiken build

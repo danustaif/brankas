@@ -31,3 +31,10 @@ version = "v3.0.0"
 source = "github"
 
 [config]
+# On-chain component (Aiken + contracts-library, beta)
+# Part of brankas
+#
+# Builds `brankas_policy` and `freeze_guard` (validators/brankas/). The vault
+# (smart_wallet), fee_cap, asset_allow_list and the Settings Members / Guard
+# instances are not built here: they ship precompiled in
+# @contracts-library/meshjs and are deployed from the off-chain component.
