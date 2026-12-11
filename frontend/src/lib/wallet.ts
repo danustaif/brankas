@@ -9,6 +9,7 @@ interface Cip30Api {
   getNetworkId(): Promise<number>;
   getChangeAddress(): Promise<string>;
   signTx(tx: string, partialSign: boolean): Promise<string>;
+  signData(address: string, payload: string): Promise<{ signature: string; key: string }>;
 }
 interface Cip30Wallet {
   name: string;
@@ -80,3 +81,20 @@ export const useWallet = create<WalletState>((set) => ({
     set({ key: null, api: null, address: null, pkh: null, networkId: null });
   },
 }));
+
+/**
+ * A guardian write signed in the wallet (CIP-8, spec §15 M3): the backend
+ * stores the `data` of exactly this message, if the vault's guardian signed it.
+ */
+export async function signedBody(action: string, vault: string, data: unknown) {
+  const { api, address } = useWallet.getState();
+  if (!api || !address) throw new Error("NO_WALLET");
+  const message = JSON.stringify({ app: "brankas", action, vault, time: Date.now(), data });
+  const payload = Array.from(new TextEncoder().encode(message), (b) => b.toString(16).padStart(2, "0")).join("");
+  try {
+    const { signature, key } = await api.signData(address, payload);
+    return JSON.stringify({ payload, signature, key });
+  } catch {
+    throw new Error("WALLET_REJECTED");
+  }
+}

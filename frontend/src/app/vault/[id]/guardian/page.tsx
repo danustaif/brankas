@@ -47,7 +47,7 @@ export default function GuardianPage() {
 
       {!isGuardian && (
         <Notice kind="error">
-          Connect the guardian wallet ({shortAddress(guardian)}) to freeze or cancel. You can still read this page.
+          Connect the guardian wallet ({shortAddress(guardian)}) to freeze, cancel, edit known recipients or mark alerts read. You can still read this page.
         </Notice>
       )}
 
@@ -135,7 +135,7 @@ export default function GuardianPage() {
                 <p className="num text-xs text-muted">{localTime(a.createdAt)}</p>
               </div>
               {a.acknowledgedAt === null && (
-                <button type="button" className="btn" onClick={() => ack.mutate(a.id)}>
+                <button type="button" className="btn" disabled={!isGuardian || ack.isPending} onClick={() => ack.mutate(a.id)}>
                   Mark as read
                 </button>
               )}
@@ -144,12 +144,13 @@ export default function GuardianPage() {
         </ul>
       </section>
 
-      <Allowlist id={id} current={vault.data.allowlist} />
+      {ack.error && <Notice kind="error">{humanError(ack.error)}</Notice>}
+      <Allowlist id={id} current={vault.data.allowlist} canEdit={isGuardian} />
     </div>
   );
 }
 
-function Allowlist({ id, current }: { id: string; current: { address: string; label: string }[] }) {
+function Allowlist({ id, current, canEdit }: { id: string; current: { address: string; label: string }[]; canEdit: boolean }) {
   const save = useAllowlist(id);
   const [address, setAddress] = useState("");
   const [name, setName] = useState("");
@@ -157,14 +158,21 @@ function Allowlist({ id, current }: { id: string; current: { address: string; la
   return (
     <section className="panel space-y-3 p-6">
       <h2 className="text-xl font-semibold">Known recipients</h2>
-      <p className="text-sm text-muted">Queueing to an address outside this list raises a critical alert.</p>
+      <p className="text-sm text-muted">
+        Queueing to an address outside this list raises a critical alert. Changes are signed by the guardian wallet.
+      </p>
       <ul className="space-y-1">
         {current.map((e) => (
           <li key={e.address} className="flex items-center justify-between gap-3 text-sm">
             <span>
               {e.label} <span className="num text-muted">{shortAddress(e.address)}</span>
             </span>
-            <button type="button" className="text-xs text-alarm hover:underline" onClick={() => set(current.filter((x) => x !== e))}>
+            <button
+              type="button"
+              className="text-xs text-alarm hover:underline disabled:opacity-40"
+              disabled={!canEdit || save.isPending}
+              onClick={() => set(current.filter((x) => x !== e))}
+            >
               Remove
             </button>
           </li>
@@ -182,7 +190,7 @@ function Allowlist({ id, current }: { id: string; current: { address: string; la
       >
         <input className="field num" aria-label="Address" placeholder="addr_test1…" value={address} onChange={(e) => setAddress(e.target.value)} />
         <input className="field" aria-label="Name" placeholder="Name, e.g. Treasury" value={name} onChange={(e) => setName(e.target.value)} />
-        <button type="submit" className="btn">
+        <button type="submit" className="btn" disabled={!canEdit || save.isPending}>
           Add
         </button>
       </form>

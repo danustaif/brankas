@@ -26,6 +26,9 @@ export default function Home() {
           Brankas caps withdrawals per period, holds large withdrawals in a delayed queue, and gives a guardian time to
           freeze the vault or cancel.
         </p>
+        <Link className="btn btn-brass inline-flex" href="/new">
+          Create a vault
+        </Link>
       </section>
 
       <section className="grid gap-3 sm:grid-cols-3">
@@ -49,7 +52,7 @@ export default function Home() {
           <div className="panel p-6 text-sm text-muted">
             {pkh
               ? "This wallet is not the owner or guardian of any vault."
-              : "No vaults yet. Create the demo vault with `just deploy-preprod`."}
+              : "No vaults yet. Create one with the button above."}
           </div>
         )}
         <ul className="space-y-2">

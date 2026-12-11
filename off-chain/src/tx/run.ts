@@ -19,7 +19,7 @@ import type { WalletConfig } from "@contracts-library/meshjs";
 
 import { readSettingsDatum } from "../datum.js";
 import { BrankasError, isBrankasError } from "../errors.js";
-import { fetchNftUtxo, fetchVaultRefUtxos, vaultRefOfScripts } from "../read.js";
+import { fetchNftUtxo, fetchVaultRefUtxos, getVault, vaultRefOfScripts } from "../read.js";
 import {
   type Blueprint,
   bundledBlueprint,
@@ -36,7 +36,7 @@ import {
   type VaultContext,
   walletUnit,
 } from "./common.js";
-import { launchGuardParts, launchMembersParts, mintVaultParts } from "./create.js";
+import { DEFAULT_VAULT_LOVELACE, launchGuardParts, launchMembersParts, mintVaultParts } from "./create.js";
 import {
   applySettingsParts,
   type GuardOp,
@@ -374,6 +374,9 @@ export async function deployVault(ctx: TxContext, args: DeployVaultArgs): Promis
   return { ...vaultCtx, refs: published.refs, txs, sizes };
 }
 
+/** A vault holding no more than a new one counts as emptied for `reclaimReferenceScripts`. */
+export const RETIRED_MAX_LOVELACE = DEFAULT_VAULT_LOVELACE;
+
 /**
  * Return the reference-script deposit to the guardian (spec §4.6, M1). The
  * vault's transactions stop working until the scripts are published again,
@@ -381,6 +384,16 @@ export async function deployVault(ctx: TxContext, args: DeployVaultArgs): Promis
  */
 export async function reclaimReferenceScripts(ctx: TxContext, vaultCtx: VaultContext): Promise<Submitted> {
   if (!vaultCtx.refs) throw new BrankasError("DEPLOYMENT_INVALID", "No reference scripts recorded");
+  // Guard against an accident: only a retired vault (closed, or emptied with
+  // no queue) gives up its scripts. Not a protocol rule; the guardian's key
+  // can always spend `sig(guardian)` (spec §13).
+  const view = await getVault(ctx.fetcher, vaultRefOfScripts(vaultCtx.vault)).catch((e: unknown) => {
+    if (isBrankasError(e) && e.code === "UTXO_NOT_FOUND") return null; // closed
+    throw e;
+  });
+  if (view && (view.balance > RETIRED_MAX_LOVELACE || view.pending.length > 0)) {
+    throw new BrankasError("VAULT_NOT_EMPTY", "The vault still holds funds or queued withdrawals; empty it first");
+  }
   return submitParts(ctx, "reclaimRefs", reclaimReferenceParts(vaultCtx.vault.config.guardian, vaultCtx.refs));
 }
 

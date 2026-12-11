@@ -18,6 +18,7 @@ Built for the Cardano DevX Hackathon (10–13 Dec 2026) with [cardano-init](http
 | Withdraw a lot | `Queue`: recorded in the vault datum; the funds stay in the vault until `release_after`, then `Execute` pays exactly the queued recipient |
 | Stop an attacker | The guardian raises `cancel_before` (every earlier entry can never execute) or freezes the vault (every Spend fails); the vault itself is not touched |
 | Recover a lost key | The guardian proposes new members; they apply after `recovery_delay` |
+| Set up a vault for someone | On the web, the guardian connects a wallet, enters the owner's address and limits, and signs six transactions (about 120 tADA, of which about 117 is a reclaimable deposit) |
 
 The guarantee (spec §11, B1–B10): **a holder of the owner key alone cannot move more than `max_instant` per period, and anything larger gives the guardian `delay` to react.**
 
@@ -51,6 +52,8 @@ just test      # Aiken unit/property/adversarial tests, Vitest, backend tests, d
 cp off-chain/.env.example off-chain/.env.local   # then fill in PROVIDER and PROVIDER_KEY
 just frontend                                    # backend on 127.0.0.1:8787, UI on http://localhost:3000
 ```
+
+Anyone can create their own vault from **Create a vault** (`/new`): the connected wallet becomes the guardian, the owner is another wallet. Each user sees the vaults they own or guard once their wallet is connected. Guardian changes made in the UI (known recipients, acknowledging alerts) are signed with the wallet (CIP-8).
 
 `PROVIDER` is `demeter`, `blockfrost` or `koios`; `PROVIDER_KEY` is your own preprod key for it ([Demeter](https://demeter.run) works now that Blockfrost is closing). The key stays in the backend process: the browser talks to `/api`, the backend builds each transaction with the off-chain package, and your CIP-30 wallet (Lace, Eternl, … on preprod) only signs. The demo vault in [`deployments/preprod.json`](deployments/preprod.json) is registered at start.
 

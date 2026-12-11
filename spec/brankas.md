@@ -222,8 +222,9 @@ transaction size per action.
 The reference-script outputs sit at the address of the native script `sig(guardian)` (M1), not
 at the guardian's wallet address, so no wallet's coin selection spends them by accident. Their
 min-UTxO deposit (about 117 ADA for the eight scripts) is not burnt: once the vault is retired,
-the guardian reclaims it with `reclaim-refs`. Reclaiming while the vault is live stops every
-builder until someone publishes the scripts again; the bytes are public, so the owner can.
+the guardian reclaims it with `reclaim-refs`, which refuses while the vault holds more than
+it started with (10 ADA) or any queue entry. The lock itself does not check this: reclaiming a live vault stops
+every builder until someone publishes the scripts again; the bytes are public, so the owner can.
 
 ## 5. `brankas_policy`
 

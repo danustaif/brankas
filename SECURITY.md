@@ -63,11 +63,21 @@ This holds only under the assumptions below.
 - **Key recipients only.** Queue pays key addresses only. Pay a script address with an
   Instant, or through a key address that forwards. Do not Instant to another Brankas vault's
   address: a payment without that vault's NFT is locked for good; use that vault's Deposit.
-- **Unauthenticated backend write endpoints (planned).** The planned backend's write
-  endpoints (`POST /vaults`, alert `ack`, `PUT /vaults/:id/allowlist`) are not authenticated
-  in the MVP. They change display data only, never funds, but anyone who can reach the
-  backend can hide alerts or edit the recipient allowlist. The backend listens on
-  `127.0.0.1` by default; signed guardian requests (CIP-8) are on the roadmap.
+- **Signed guardian writes (spec §15 M3).** Changing a vault's known-recipient list and
+  acknowledging its alerts need a CIP-8 signature by that vault's guardian key over the exact
+  request, valid 5 minutes and accepted once. `POST /vaults` (register an existing vault) stays
+  open: it only adds a vault that exists on chain and was verified against its record. The
+  backend listens on `127.0.0.1` by default and holds no key.
+- **Web vault creation (spec §15 M2).** The connected wallet becomes the guardian and signs
+  all six deploy transactions; the backend builds and submits them and cannot sign. An
+  abandoned creation stops after 10 minutes without a signature; what was already on chain
+  (seed UTxOs at the guardian's address, reference scripts under `sig(guardian)`) stays the
+  guardian's.
+- **Reclaimable reference scripts (spec §4.6, M1).** The about 117 ADA of reference scripts
+  sit under the native script `sig(guardian)`. `reclaim-refs` refuses while the vault holds
+  more than it started with or a queue entry, but the guardian key alone can spend them;
+  doing so on a live vault stops its transactions until someone republishes the scripts (the
+  bytes are public). This adds nothing beyond the guardian's existing freeze.
 - **Devnet is not the reference node.** The end-to-end tests run on Yaci DevKit's Yano node
   (`NODEMODE=yano-only`), not the Haskell `cardano-node`. Ledger behaviour such as min-UTxO,
   fee and certificate rules may differ. Preprod is the reference test, and some ledger-level

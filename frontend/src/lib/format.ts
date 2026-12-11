@@ -53,12 +53,19 @@ const MESSAGES: Record<string, string> = {
   UPSTREAM: "The chain provider is having trouble. Try again.",
   WALLET_REJECTED: "Signing was cancelled in the wallet.",
   NO_WALLET: "Connect a wallet first.",
+  AUTH_FORBIDDEN: "Only this vault's guardian can do this. Connect the guardian wallet.",
+  AUTH_EXPIRED: "The signature expired. Try again.",
+  AUTH_REPLAYED: "That signature was already used. Try again.",
+  AUTH_INVALID: "The signed message did not match. Try again.",
+  BUSY: "Too many vaults are being created right now. Try again in a few minutes.",
+  PARAMS_INVALID: "These vault settings are not allowed.",
 };
 
 export function humanError(e: unknown): string {
   if (e instanceof ApiError) {
     const base = MESSAGES[e.code];
-    return base ? (e.code === "SUBMIT_REJECTED" ? `${base} ${e.message.slice(0, 160)}` : base) : e.message;
+    const detailed = e.code === "SUBMIT_REJECTED" || e.code === "PARAMS_INVALID";
+    return base ? (detailed ? `${base} ${e.message.slice(0, 160)}` : base) : e.message;
   }
   if (e instanceof Error) return MESSAGES[e.message] ?? e.message;
   return String(e);

@@ -34,6 +34,8 @@ export type BrankasErrorCode =
   | "NO_BLUEPRINT"
   /** A required UTxO (vault, settings, reference script) was not found. */
   | "UTXO_NOT_FOUND"
+  /** Reclaim of the reference scripts while the vault still holds funds or a queue (spec §4.6, M1). */
+  | "VAULT_NOT_EMPTY"
   /** Built transaction exceeds the 16 384-byte limit (spec §4.6). */
   | "TX_TOO_LARGE"
   /** The signers cannot meet the members' threshold, or the wallet cannot sign a required key. */
