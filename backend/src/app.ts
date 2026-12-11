@@ -2,9 +2,11 @@ import {
   applyGuardian,
   BrankasError,
   bundledBlueprint,
+  DEVNET_PARAMS,
   deposit,
   executeWithdrawal,
   isBrankasError,
+  PREPROD_PARAMS,
   prune,
   proposeGuardian,
   queueWithdrawal,
@@ -12,17 +14,21 @@ import {
   spendInstant,
   type TxContext,
   type VaultContext,
+  type VaultParams,
   type VaultView,
+  validateVaultParams,
 } from "@brankas/off-chain";
 import { type Deployment, parseDeployment, verifiedVault } from "@brankas/off-chain/node";
 import { hexToBech32 } from "@meshsdk/core-cst";
-import { addWitnesses, type IEvaluator, type IFetcher, type ISubmitter, type NetworkInput, TxBuilder } from "@meshsdk/core";
+import { addWitnesses, deserializeAddress, type IEvaluator, type IFetcher, type ISubmitter, type NetworkInput, TxBuilder } from "@meshsdk/core";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import { requestId } from "hono/request-id";
 import { z } from "zod";
+import { AuthError, SignedWrite, signedWrites } from "./auth.js";
 import type { Repo } from "./db.js";
+import { type DeployRequest, deploySessions, type RunDeploy } from "./deploys.js";
 import { toApiJson } from "./json.js";
 import type { Log, ReadVault } from "./watcher.js";
 
@@ -48,6 +54,8 @@ export interface Deps {
   log: Log;
   /** Client address for rate limiting; tests inject one. */
   clientIp: (c: Context) => string;
+  /** Runs a vault deploy signed through the given wallet (spec §15 M2); absent: no web deploys. */
+  runDeploy?: RunDeploy;
 }
 
 const MAX_TX_HEX = 32_768; // 16 KB
@@ -74,7 +82,7 @@ function limiter(now: () => number) {
   };
 }
 
-const err = (status: 400 | 404 | 413 | 429 | 502, code: string, message: string) =>
+const err = (status: 400 | 401 | 403 | 404 | 409 | 413 | 429 | 501 | 502 | 503, code: string, message: string) =>
   new HTTPException(status, { message: JSON.stringify({ code, message }) });
 
 async function body<T extends z.ZodType>(c: Context, schema: T): Promise<z.infer<T>> {
@@ -111,6 +119,27 @@ export function createApp(deps: Deps) {
   const { repo, chain, log } = deps;
   const allow = limiter(deps.now);
   const contexts = new Map<string, VaultContext>();
+  const verifyWrite = signedWrites(deps.now);
+  /** The `data` of a write signed by vault `id`'s guardian (spec §15 M3). */
+  const guardianWrite = async (c: Context, action: string, id: string): Promise<unknown> => {
+    const signed = await body(c, SignedWrite);
+    try {
+      return await verifyWrite(signed, { action, vault: id, guardian: deploymentOf(id).demoVault.guardian });
+    } catch (e) {
+      if (e instanceof AuthError) throw err(e.code === "AUTH_FORBIDDEN" ? 403 : 401, e.code, e.message);
+      throw e;
+    }
+  };
+  const deploys = deploySessions(
+    deps.runDeploy ?? (() => Promise.reject(new BrankasError("CONFIG_INVALID", "Web deploys are off"))),
+    (req, d) => {
+      const id = d.demoVault.walletPolicyId;
+      repo.upsertVault({ id, label: req.label, walletAddress: d.demoVault.walletAddress, deploymentJson: JSON.stringify(d) }, deps.now());
+      log("info", "vault created from the web", { id });
+      return id;
+    },
+    deps.now,
+  );
 
   const deploymentOf = (id: string): Deployment => {
     const row = repo.vault(id);
@@ -148,8 +177,8 @@ export function createApp(deps: Deps) {
   });
   // Writes need a JSON content type (a cross-site form or no-body POST cannot
   // send one without a CORS preflight, which this API never answers) and no
-  // foreign Origin. The API binds to 127.0.0.1 and its writes change display
-  // data only, never funds; signed (CIP-8) writes are on the roadmap.
+  // foreign Origin. The API binds to 127.0.0.1; guardian writes are also
+  // signed (CIP-8, spec §15 M3), and nothing here can move funds.
   app.use("*", async (c, next) => {
     if (c.req.method !== "GET" && c.req.method !== "HEAD") {
       if (!(c.req.header("content-type") ?? "").startsWith("application/json")) {
@@ -314,22 +343,24 @@ export function createApp(deps: Deps) {
     return c.json(repo.alerts(id, 50));
   });
 
-  app.post("/vaults/:id/alerts/:alertId/ack", (c) => {
+  app.post("/vaults/:id/alerts/:alertId/ack", async (c) => {
     const id = param(c.req.param("id"), policyId, "id");
     const alertId = param(c.req.param("alertId"), z.coerce.number().int().positive(), "alertId");
+    const data = await guardianWrite(c, "ack", id);
+    if (!z.object({ alertId: z.literal(alertId) }).safeParse(data).success) {
+      throw err(401, "AUTH_INVALID", "Signed message is for another alert");
+    }
     if (!repo.ackAlert(id, alertId, deps.now())) throw err(404, "ALERT_NOT_FOUND", `No alert ${alertId}`);
     return c.json({ ok: true });
   });
 
   app.put("/vaults/:id/allowlist", async (c) => {
     const id = param(c.req.param("id"), policyId, "id");
-    deploymentOf(id);
-    const { entries } = await body(
-      c,
-      z.object({
+    const parsed = z.object({
         entries: z.array(z.object({ address: testnetAddress, label: z.string().trim().min(1).max(64) })).max(50),
-      }),
-    );
+      }).safeParse(await guardianWrite(c, "allowlist", id));
+    if (!parsed.success) throw err(400, "VALIDATION", parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
+    const { entries } = parsed.data;
     repo.setAllowlist(id, entries);
     // An allowlisted recipient only raises an info alert, so a change to the
     // list is itself worth the guardian's attention.
@@ -339,6 +370,62 @@ export function createApp(deps: Deps) {
       deps.now(),
     );
     return c.json(repo.allowlist(id));
+  });
+
+  // --------------------------------------------------------------- deploys
+
+  // Create a vault from the web (spec §15 M2): the guardian's browser wallet
+  // pays and signs the six deploy transactions; the page polls GET for each.
+  app.post("/deploys", async (c) => {
+    const r = await body(
+      c,
+      z.object({
+        label: z.string().trim().min(1).max(64),
+        guardian: z.string().min(20).max(400),
+        owner: testnetAddress,
+        maxInstant: lovelace.optional(),
+        intervalMs: z.number().int().min(60_000).max(366 * 86_400_000).optional(),
+        delayMs: z.number().int().min(60_000).max(366 * 86_400_000).optional(),
+      }),
+    );
+    const base = deps.networkName === "devnet" ? DEVNET_PARAMS : PREPROD_PARAMS;
+    const params: VaultParams = {
+      ...base,
+      ...(r.maxInstant !== undefined && { maxInstant: r.maxInstant }),
+      ...(r.intervalMs !== undefined && { interval: BigInt(r.intervalMs) }),
+      ...(r.delayMs !== undefined && { delay: BigInt(r.delayMs) }),
+    };
+    validateVaultParams(params);
+    let owner: string;
+    try {
+      owner = deserializeAddress(r.owner).pubKeyHash;
+    } catch {
+      owner = "";
+    }
+    if (!/^[0-9a-f]{56}$/.test(owner)) throw err(400, "VALIDATION", "owner: must be a key (wallet) address");
+    const req: DeployRequest = { label: r.label, guardianAddress: payerAddress(r.guardian), owner, params };
+    try {
+      return c.json({ id: deploys.start(req) }, 201);
+    } catch {
+      throw err(503, "BUSY", "Too many vaults are being created right now; try again in a few minutes");
+    }
+  });
+
+  const deployId = z.string().uuid();
+  app.get("/deploys/:id", (c) => {
+    const state = deploys.state(param(c.req.param("id"), deployId, "id"));
+    if (!state) throw err(404, "DEPLOY_NOT_FOUND", "No such vault creation");
+    return c.json(state);
+  });
+  app.post("/deploys/:id/sign", async (c) => {
+    const id = param(c.req.param("id"), deployId, "id");
+    const { step, witnesses } = await body(c, z.object({ step: z.number().int().min(1).max(10), witnesses: hex(MAX_TX_HEX) }));
+    if (!deploys.sign(id, step, witnesses)) throw err(409, "DEPLOY_NOT_WAITING", "This step is not waiting for a signature");
+    return c.json({ ok: true });
+  });
+  app.post("/deploys/:id/cancel", (c) => {
+    if (!deploys.cancel(param(c.req.param("id"), deployId, "id"))) throw err(409, "DEPLOY_NOT_WAITING", "Nothing to cancel");
+    return c.json({ ok: true });
   });
 
   // -------------------------------------------------------------------- tx

@@ -1,14 +1,21 @@
 import { existsSync, readFileSync } from "node:fs";
+import { bundledBlueprint, deployVault, type TxContext } from "@brankas/off-chain";
 import {
+  blueprintHash,
   createProvider,
+  deploymentFromVault,
   deploymentName,
   deploymentPath,
   parseDeployment,
   resolveNetwork,
+  waitForInputsSpent,
+  waitForTx,
 } from "@brankas/off-chain/node";
+import { TxBuilder } from "@meshsdk/core";
 import { serve } from "@hono/node-server";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { createApp } from "./app.js";
+import type { RunDeploy } from "./deploys.js";
 import { openRepo } from "./db.js";
 import { readEnv } from "./env.js";
 import { chainReader, type Log, startWatcher } from "./watcher.js";
@@ -48,6 +55,29 @@ for (const file of files) {
   }
 }
 
+// Web vault creation (spec §15 M2): the same deploy as the CLI, signed through
+// the browser wallet the deploy session hands in.
+const runDeploy: RunDeploy = async (wallet, req) => {
+  if (!bundledBlueprint) throw new Error("Build the on-chain component first");
+  const ctx: TxContext = {
+    builder: new TxBuilder({ network, provider: chain }),
+    fetcher: chain,
+    wallet,
+    // A yano-only devnet can list a tx under another hash (see waitForInputsSpent).
+    confirm: (txHash, built) =>
+      env.chain.provider.kind === "yaci" ? waitForInputsSpent(chain, built.inputs) : waitForTx(chain, txHash),
+    log: (line) => log("info", line),
+  };
+  const deployed = await deployVault(ctx, { networkId: env.chain.networkId, owner: req.owner, params: req.params });
+  return deploymentFromVault({
+    network: deploymentName(env.chain),
+    vault: deployed.vault,
+    blueprintHash: blueprintHash(bundledBlueprint),
+    refScripts: deployed.refs,
+    txs: deployed.txs,
+  });
+};
+
 const app = createApp({
   repo,
   chain,
@@ -58,6 +88,7 @@ const app = createApp({
   readVault,
   now: Date.now,
   log,
+  runDeploy,
   clientIp: (c) => {
     try {
       return getConnInfo(c).remote.address ?? "unknown";
