@@ -1,0 +1,15 @@
+# Frontend component (Next.js 16): UI only. /api/* is rewritten to the
+# backend (BACKEND_URL, default http://127.0.0.1:8787), which holds the
+# provider key and builds transactions; the browser wallet (CIP-30) signs.
+
+_install:
+    @if [ ! -d ../node_modules ] || [ package.json -nt ../node_modules ] || [ ../package.json -nt ../node_modules ]; then (cd .. && npm install --no-fund --no-audit --loglevel=error); fi
+
+build: _install
+    @npx next build
+
+dev: _install
+    @npx next dev --port 3000
+
+clean:
+    @rm -rf .next

@@ -41,6 +41,21 @@ test-backend:
 backend:
     @just -f backend/Justfile dev
 
+# --- Frontend (Next.js) ---
+build-frontend:
+    @echo '{{BOLD + CYAN}}▶ frontend · building · Next.js{{NORMAL}}'
+    @just -f frontend/Justfile build
+
+# The one command to run the app (hackathon rule): backend on 127.0.0.1:8787
+# and the UI on http://localhost:3000, against preprod (or a running devnet).
+# Provider key and network come from off-chain/.env.local (see
+# off-chain/.env.example); the demo vault from deployments/<network>.json.
+# Long-running by design (documented exception to the aggregate-only rule).
+frontend: build-on-chain
+    @just -f off-chain/Justfile build
+    @npx concurrently --kill-others --names backend,frontend --prefix-colors yellow,cyan \
+        "just -f backend/Justfile dev" "just -f frontend/Justfile dev"
+
 # --- Devnet (Yaci DevKit) ---
 test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
@@ -58,7 +73,7 @@ addresses:
     @just -f off-chain/Justfile addresses preprod
 
 # --- Aggregate tasks ---
-build: build-on-chain build-off-chain build-backend
+build: build-on-chain build-off-chain build-backend build-frontend
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
 
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run

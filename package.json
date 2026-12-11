@@ -1,11 +1,16 @@
 {
   "name": "brankas",
   "private": true,
-  "workspaces": ["off-chain", "backend"],
+  "workspaces": [
+    "off-chain",
+    "backend",
+    "frontend"
+  ],
   "engines": {
     "node": ">=22.13"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.10"
+    "@biomejs/biome": "2.6.10",
+    "concurrently": "10.1.0"
   }
 }

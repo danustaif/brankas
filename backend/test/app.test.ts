@@ -126,9 +126,19 @@ describe("backend app", () => {
 
     repo.addAlert(id, { kind: "frozen", severity: "info", message: "x'); DROP TABLE alerts; --" }, 5);
     const alerts = (await (await app.request(`/vaults/${id}/alerts`)).json()) as { id: number; message: string }[];
-    expect(alerts[0]?.message).toBe("x'); DROP TABLE alerts; --");
-    expect((await app.request(`/vaults/${id}/alerts/${alerts[0]!.id}/ack`, { method: "POST" })).status).toBe(200);
-    expect((await app.request(`/vaults/${id}/alerts/999/ack`, { method: "POST" })).status).toBe(404);
+    expect(alerts.some((a) => a.message === "x'); DROP TABLE alerts; --")).toBe(true);
+    expect(alerts.some((a) => a.message.startsWith("Daftar penerima dikenal diubah"))).toBe(true);
+    const ackOf = (alertId: number) => json(`/vaults/${id}/alerts/${alertId}/ack`, "POST", {});
+    expect((await ackOf(alerts[0]!.id)).status).toBe(200);
+    expect((await ackOf(999)).status).toBe(404);
+    // CSRF: a no-body POST (a simple request) and a foreign Origin are refused.
+    expect((await app.request(`/vaults/${id}/alerts/${alerts[0]!.id}/ack`, { method: "POST" })).status).toBe(400);
+    const foreign = await app.request(`/vaults/${id}/alerts/${alerts[0]!.id}/ack`, {
+      method: "POST",
+      body: "{}",
+      headers: { "Content-Type": "application/json", Origin: "https://evil.example" },
+    });
+    expect(foreign.status).toBe(400);
   });
 
   it("refuses to register a vault that is not on chain or is for another network", async () => {

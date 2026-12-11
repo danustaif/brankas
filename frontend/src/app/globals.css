@@ -1,0 +1,93 @@
+@import "tailwindcss";
+
+/* Brankas: a vault, not a fintech template. Ink and paper, a brass accent for
+   what is yours, signal red only for what threatens it. Numbers in mono. */
+:root {
+  --ink: #12161c;
+  --ink-2: #1b2129;
+  --ink-3: #26303b;
+  --line: #2f3a46;
+  --paper: #e9e4d8;
+  --muted: #9aa3ad;
+  --brass: #c9a24b;
+  --brass-2: #e2c27a;
+  --ok: #6fbf8e;
+  --warn: #e0a83a;
+  --alarm: #e5574b;
+}
+
+@theme inline {
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-line: var(--line);
+  --color-paper: var(--paper);
+  --color-muted: var(--muted);
+  --color-brass: var(--brass);
+  --color-brass-2: var(--brass-2);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-alarm: var(--alarm);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background:
+    radial-gradient(1200px 600px at 80% -10%, #1f2a36 0%, transparent 60%),
+    var(--ink);
+  color: var(--paper);
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+}
+
+.num {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel {
+  background: color-mix(in srgb, var(--ink-2) 92%, transparent);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 10px;
+  padding: 0.55rem 1rem;
+  font-weight: 600;
+  font-size: 0.9rem;
+  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+  border: 1px solid var(--line);
+  background: var(--ink-3);
+  color: var(--paper);
+}
+.btn:hover:not(:disabled) { border-color: var(--brass); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-brass { background: var(--brass); color: var(--ink); border-color: var(--brass); }
+.btn-brass:hover:not(:disabled) { background: var(--brass-2); }
+.btn-alarm { background: transparent; color: var(--alarm); border-color: var(--alarm); }
+.btn-alarm:hover:not(:disabled) { background: color-mix(in srgb, var(--alarm) 14%, transparent); }
+
+.field {
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--ink);
+  padding: 0.55rem 0.75rem;
+  color: var(--paper);
+  font-size: 0.9rem;
+}
+.field:focus { outline: 2px solid var(--brass); outline-offset: 1px; }
+
+.label {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }

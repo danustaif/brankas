@@ -146,6 +146,22 @@ export function createApp(deps: Deps) {
       durationMs: deps.now() - start,
     });
   });
+  // Writes need a JSON content type (a cross-site form or no-body POST cannot
+  // send one without a CORS preflight, which this API never answers) and no
+  // foreign Origin. The API binds to 127.0.0.1 and its writes change display
+  // data only, never funds; signed (CIP-8) writes are on the roadmap.
+  app.use("*", async (c, next) => {
+    if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+      if (!(c.req.header("content-type") ?? "").startsWith("application/json")) {
+        throw err(400, "CONTENT_TYPE", "Writes must be application/json");
+      }
+      const origin = c.req.header("origin");
+      if (origin && !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
+        throw err(400, "ORIGIN", "Cross-site request refused");
+      }
+    }
+    await next();
+  });
   app.use("/chain/*", async (c, next) => {
     const ip = deps.clientIp(c);
     const submit = c.req.path === "/chain/submit";
@@ -315,6 +331,13 @@ export function createApp(deps: Deps) {
       }),
     );
     repo.setAllowlist(id, entries);
+    // An allowlisted recipient only raises an info alert, so a change to the
+    // list is itself worth the guardian's attention.
+    repo.addAlert(
+      id,
+      { kind: "allowlist_changed", severity: "warning", message: `Daftar penerima dikenal diubah (${entries.length} alamat)` },
+      deps.now(),
+    );
     return c.json(repo.allowlist(id));
   });
 

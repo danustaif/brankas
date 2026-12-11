@@ -35,3 +35,7 @@ devnet/yaci-cli.history
 
 # Backend database (alerts, snapshots)
 backend/data/
+
+# Next.js build output
+frontend/.next/
+frontend/next-env.d.ts
