@@ -1,5 +1,11 @@
-import { readFileSync } from "node:fs";
-import { createProvider, deploymentName, parseDeployment, resolveNetwork } from "@brankas/off-chain/node";
+import { existsSync, readFileSync } from "node:fs";
+import {
+  createProvider,
+  deploymentName,
+  deploymentPath,
+  parseDeployment,
+  resolveNetwork,
+} from "@brankas/off-chain/node";
 import { serve } from "@hono/node-server";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { createApp } from "./app.js";
@@ -20,7 +26,10 @@ const readVault = chainReader(chain);
 
 // Register the deployment records named in DEPLOYMENT_FILE (the demo vault),
 // so `just frontend` shows a vault without any manual step.
-for (const file of env.deploymentFiles) {
+// Default: this network's record, deployments/<devnet|preprod>.json.
+const ownRecord = deploymentPath(deploymentName(env.chain));
+const files = env.deploymentFiles.length > 0 ? env.deploymentFiles : existsSync(ownRecord) ? [ownRecord] : [];
+for (const file of files) {
   try {
     const d = parseDeployment(JSON.parse(readFileSync(file, "utf8")));
     if (d.networkId !== env.chain.networkId) throw new Error("deployment is for another network");

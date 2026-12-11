@@ -21,10 +21,10 @@ test: _offchain
     @npx vitest run
 
 # Serve on 127.0.0.1:8787 (BACKEND_PORT) and run the watcher. Registers the
-# vault in DEPLOYMENT_FILE (default ../deployments/<network>.json if present).
+# vault in DEPLOYMENT_FILE, by default ../deployments/<devnet|network>.json.
 dev: _offchain
     @mkdir -p data
-    DEPLOYMENT_FILE="${DEPLOYMENT_FILE:-$(ls ../deployments/*.json 2>/dev/null | paste -sd, -)}" npx tsx src/index.ts
+    @npx tsx src/index.ts
 
 clean:
     @rm -rf data

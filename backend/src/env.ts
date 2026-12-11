@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { type BrankasEnv, loadEnv } from "@brankas/off-chain/node";
+import { type BrankasEnv, deploymentName, loadEnv } from "@brankas/off-chain/node";
 import { z } from "zod";
 
 // Backend settings (design doc "Backend", ".env.example"). The chain provider
@@ -10,7 +10,8 @@ import { z } from "zod";
 const Settings = z.object({
   BACKEND_HOST: z.string().default("127.0.0.1"),
   BACKEND_PORT: z.coerce.number().int().min(1).max(65_535).default(8787),
-  DATABASE_PATH: z.string().default("./data/brankas.db"),
+  /** Default: ./data/brankas-<devnet|network>.db, one database per chain. */
+  DATABASE_PATH: z.string().default(""),
   WATCH_INTERVAL_MS: z.coerce.number().int().min(1_000).default(20_000),
   /** Deployment records to register at start (comma-separated paths). */
   DEPLOYMENT_FILE: z.string().default(""),
@@ -34,7 +35,7 @@ export function readEnv(): BackendEnv {
     chain: parsed.env,
     host: s.BACKEND_HOST,
     port: s.BACKEND_PORT,
-    databasePath: resolve(s.DATABASE_PATH),
+    databasePath: resolve(s.DATABASE_PATH || `./data/brankas-${deploymentName(parsed.env)}.db`),
     watchIntervalMs: s.WATCH_INTERVAL_MS,
     deploymentFiles: s.DEPLOYMENT_FILE.split(",")
       .map((p) => p.trim())
