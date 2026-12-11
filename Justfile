@@ -43,6 +43,10 @@ build: build-on-chain build-off-chain
 test: build-on-chain test-on-chain test-off-chain test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
+# Property tests with 1,000 samples and label coverage (audit strength).
+pbt:
+    @just -f on-chain/Justfile pbt 1000
+
 clean:
     just -f on-chain/Justfile clean
     just -f off-chain/Justfile clean

@@ -20,7 +20,14 @@ source = "github"
 # the off-chain package ships the Settings validator this code reads.
 [[dependencies]]
 name = "input-output-hk/contracts-library-aiken"
-version = "v0.1.0"
+version = "v0.2.0"
+source = "github"
+
+# Property-test generators (aiken/fuzz, cardano/fuzz). Not pulled in
+# transitively, so it is declared directly, as the library itself does.
+[[dependencies]]
+name = "aiken-lang/fuzz"
+version = "v3.0.0"
 source = "github"
 
 [config]

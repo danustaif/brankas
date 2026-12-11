@@ -15,6 +15,22 @@ build:
 test:
     @aiken check
 
+fmt-check:
+    @aiken fmt --check
+
+# Property tests at `samples` iterations; fails on a failed test or on a
+# property label that is never reached (scripts/pbt-coverage.mjs comes from
+# contracts-library-aiken v0.2.0, Apache-2.0).
+pbt samples="1000":
+    #!/usr/bin/env bash
+    set -uo pipefail
+    report=build/test-report.json
+    mkdir -p build
+    aiken check --max-success={{samples}} > "$report"
+    status=$?
+    node scripts/pbt-coverage.mjs "$report" || status=1
+    exit $status
+
 clean:
     @rm -rf build/
     @rm -f plutus.json

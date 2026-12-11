@@ -23,3 +23,10 @@ off-chain/.env
 # OS
 .DS_Store
 Thumbs.db
+
+# Local devnet logs and the on-chain copy of the blueprint
+# (blueprint/plutus.json is the committed one)
+devnet/logs/
+devnet/.yaci-devnet.log
+on-chain/plutus.json
+devnet/yaci-cli.history
