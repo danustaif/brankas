@@ -23,12 +23,11 @@ export function shortAddress(a: string): string {
 }
 
 export function countdown(ms: bigint | number): string {
-  let s = Math.max(0, Math.ceil(Number(ms) / 1000));
-  const h = Math.floor(s / 3600);
-  s -= h * 3600;
-  const m = Math.floor(s / 60);
-  s -= m * 60;
-  return h > 0 ? `${h}j ${m}m` : m > 0 ? `${m}m ${s}d` : `${s}d`;
+  const t = Math.max(0, Math.ceil(Number(ms) / 1000));
+  const [d, h, m, s] = [Math.floor(t / 86400), Math.floor(t / 3600) % 24, Math.floor(t / 60) % 60, t % 60];
+  if (d > 0) return `${d} hari ${h} jam`;
+  if (h > 0) return `${h} jam ${m} mnt`;
+  return m > 0 ? `${m} mnt ${s} dtk` : `${s} dtk`;
 }
 
 export function localTime(ms: string | number): string {
