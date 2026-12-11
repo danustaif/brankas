@@ -28,6 +28,19 @@ test-off-chain:
     @echo '{{BOLD + CYAN}}▶ off-chain · testing · MeshJS{{NORMAL}}'
     @just -f off-chain/Justfile test
 
+# --- Backend (Hono) ---
+build-backend:
+    @echo '{{BOLD + CYAN}}▶ backend · typecheck · Hono{{NORMAL}}'
+    @just -f backend/Justfile build
+
+test-backend:
+    @echo '{{BOLD + CYAN}}▶ backend · testing · Hono{{NORMAL}}'
+    @just -f backend/Justfile test
+
+# Long-running: the backend alone on 127.0.0.1:8787 (development).
+backend:
+    @just -f backend/Justfile dev
+
 # --- Devnet (Yaci DevKit) ---
 test-integration:
     @echo '{{BOLD + CYAN}}▶ devnet · integration test · Yaci DevKit{{NORMAL}}'
@@ -45,13 +58,13 @@ addresses:
     @just -f off-chain/Justfile addresses preprod
 
 # --- Aggregate tasks ---
-build: build-on-chain build-off-chain
+build: build-on-chain build-off-chain build-backend
     @echo '{{BOLD + GREEN}}✓ Build complete{{NORMAL}}'
 
 # Build the blueprint first (consumers read ../blueprint/plutus.json), then run
 # each component's tests in role order. A fullstack `protocol` component is the
 # blueprint producer, so it builds and tests first.
-test: build-on-chain test-on-chain test-off-chain test-integration
+test: build-on-chain test-on-chain test-off-chain test-backend test-integration
     @echo '{{BOLD + BLACK + BG_GREEN}}  ✓  All tests passed  {{NORMAL}}'
 
 # Property tests with 1,000 samples and label coverage (audit strength).

@@ -1,0 +1,29 @@
+{
+  "name": "@brankas/backend",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Brankas backend: chain proxy, vault registry and alert watcher (Hono, node:sqlite)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "dev": "tsx src/index.ts",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@brankas/off-chain": "*",
+    "@hono/node-server": "2.1.11",
+    "@meshsdk/core": "2.0.1",
+    "@meshsdk/core-cst": "2.0.1",
+    "hono": "5.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vitest": "2.1.9"
+  }
+}

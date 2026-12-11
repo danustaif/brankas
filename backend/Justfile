@@ -1,0 +1,30 @@
+# Backend component (Hono + node:sqlite): chain proxy, vault API, alert watcher
+# Part of brankas
+#
+# Holds the provider key (read from ../off-chain/.env.local, or the devnet's
+# INDEXER_URL in ../.env); holds no wallet key. Depends on the built
+# off-chain package through the npm workspace.
+
+# npm workspaces install everything at the root; reinstall when it is missing
+# or a package.json is newer.
+_install:
+    @if [ ! -d ../node_modules ] || [ package.json -nt ../node_modules ] || [ ../package.json -nt ../node_modules ]; then (cd .. && npm install --no-fund --no-audit --loglevel=error); fi
+
+# Needs the off-chain package built (its dist/).
+_offchain: _install
+    @if [ ! -f ../off-chain/dist/index.js ]; then just -f ../off-chain/Justfile build; fi
+
+build: _offchain
+    @npx tsc --noEmit
+
+test: _offchain
+    @npx vitest run
+
+# Serve on 127.0.0.1:8787 (BACKEND_PORT) and run the watcher. Registers the
+# vault in DEPLOYMENT_FILE (default ../deployments/<network>.json if present).
+dev: _offchain
+    @mkdir -p data
+    DEPLOYMENT_FILE="${DEPLOYMENT_FILE:-$(ls ../deployments/*.json 2>/dev/null | paste -sd, -)}" npx tsx src/index.ts
+
+clean:
+    @rm -rf data

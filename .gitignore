@@ -32,3 +32,6 @@ devnet/.yaci-devnet.log
 deployments/devnet.json
 on-chain/plutus.json
 devnet/yaci-cli.history
+
+# Backend database (alerts, snapshots)
+backend/data/

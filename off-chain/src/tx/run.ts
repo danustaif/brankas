@@ -66,12 +66,18 @@ export interface TxContext {
   builder: TxBuilder;
   /** Reads UTxOs (the builder's provider). */
   fetcher: IFetcher;
-  /** Pays, signs and receives change. */
-  wallet: TxWallet;
+  /** Pays, signs and receives change; an address with `buildOnly` (signs elsewhere). */
+  wallet: TxWallet | string;
   /** Waits until a submitted tx is on chain; default `BuiltTx.awaitInclusion()`. */
   confirm?: (txHash: string, built: BuiltTx) => Promise<void>;
   /** Receives one line per submitted transaction (label, size, fee). */
   log?: (line: string) => void;
+  /**
+   * Build only: `submitParts` returns the unsigned transaction (`built.tx`)
+   * without signing, submitting or waiting. For a payer that signs elsewhere,
+   * such as a browser wallet behind the backend (the payer is then an address).
+   */
+  buildOnly?: boolean;
 }
 
 /** A submitted transaction. */
@@ -155,6 +161,14 @@ export async function submitParts(
   opts: SubmitOptions = {},
 ): Promise<Submitted> {
   const built = await buildParts(ctx, parts, opts);
+  if (ctx.buildOnly) {
+    const sizeBytes = built.tx.length / 2 + VKEY_WITNESS_BYTES;
+    ctx.log?.(`[brankas] ${label}: built unsigned, ~${sizeBytes} bytes signed, fee ${built.fee}`);
+    if (sizeBytes > MAX_TX_SIZE) {
+      throw new BrankasError("TX_TOO_LARGE", `${label} is ~${sizeBytes} bytes, over ${MAX_TX_SIZE} (spec §4.6)`);
+    }
+    return { txHash: built.txHash, sizeBytes, built };
+  }
   await built.sign();
   // Fully signed only when the wallet holds every required key (the owner
   // for a Spend, the guardian for the deploy steps).
@@ -293,6 +307,7 @@ export interface DeployedVaultResult extends VaultContext {
  * reference scripts. Record the result with `deploymentFromVault`.
  */
 export async function deployVault(ctx: TxContext, args: DeployVaultArgs): Promise<DeployedVaultResult> {
+  if (typeof ctx.wallet === "string") throw new BrankasError("SIGNER_MISSING", "deploy needs a signing wallet");
   const changeAddress = await ctx.wallet.getChangeAddress();
   const guardian = deserializeAddress(changeAddress).pubKeyHash;
   // Checked again in vaultScripts; here before the seeds cost anything.
@@ -608,6 +623,48 @@ async function proposeThenApply(
   const validFrom = Math.max(nextApply, Date.now() - CLOCK_SKEW_MS);
   const apply = await submitParts(ctx, `${label}:apply`, applySettingsParts({ ...vaultCtx, which, settingsUtxo: proposed, validFrom }));
   return { propose, apply };
+}
+
+/**
+ * One guardian Propose on Settings Guard (spec §7.2, §7.3), without waiting or
+ * applying: for a guardian that signs elsewhere (`ctx.buildOnly`). Apply it
+ * with `applyGuardian` once `next_apply` has passed.
+ */
+export async function proposeGuardian(
+  ctx: TxContext,
+  vaultCtx: VaultContext,
+  type: "freeze" | "unfreeze" | "cancelAll",
+  t: Pick<GuardianTiming, "now" | "ttlMs"> = {},
+): Promise<Submitted> {
+  const now = t.now ?? Date.now();
+  const ttl = t.ttlMs ?? Number(vaultCtx.vault.config.params.proposeTtl);
+  let op: GuardOp = { type: type === "freeze" ? "freeze" : "unfreeze" };
+  if (type === "cancelAll") {
+    const walletUtxo = await fetchNftUtxo(ctx.fetcher, vaultCtx.vault.walletAddress, walletUnit(vaultCtx));
+    op = { type: "cancelAll", pending: pendingOf(vaultCtx, walletUtxo), now: BigInt(now) };
+  }
+  const settingsUtxo = await fetchNftUtxo(ctx.fetcher, vaultCtx.vault.guardAddress, settingsUnit(vaultCtx, "settings_guard"));
+  return submitParts(
+    ctx,
+    `${type}:propose`,
+    proposeGuardParts({ ...vaultCtx, settingsUtxo, validFrom: now - CLOCK_SKEW_MS, op, ttlMs: ttl + CLOCK_SKEW_MS }),
+    { noConfirm: true },
+  );
+}
+
+/** Apply the pending proposal on `which` (spec §7). NO_PROPOSAL before a Propose. */
+export async function applyGuardian(
+  ctx: TxContext,
+  vaultCtx: VaultContext,
+  which: SettingsName = "settings_guard",
+  now: number = Date.now(),
+): Promise<Submitted> {
+  const settingsUtxo = await fetchNftUtxo(ctx.fetcher, settingsAddress(vaultCtx, which), settingsUnit(vaultCtx, which));
+  const nextApply = readSettingsDatum(settingsUtxo).nextApply ?? 0;
+  const validFrom = Math.max(nextApply, now - CLOCK_SKEW_MS);
+  return submitParts(ctx, `${which}:apply`, applySettingsParts({ ...vaultCtx, which, settingsUtxo, validFrom }), {
+    noConfirm: true,
+  });
 }
 
 /** How long `settingsAfter` polls for the Propose output. */
