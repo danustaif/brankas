@@ -66,13 +66,13 @@ export const useWallet = create<WalletState>((set) => ({
   async connect(key) {
     try {
       const w = window.cardano?.[key];
-      if (!w) throw new Error("Wallet tidak ditemukan");
+      if (!w) throw new Error("Wallet not found");
       const api = await w.enable();
       const [address, networkId] = await Promise.all([api.getChangeAddress(), api.getNetworkId()]);
       set({ key, api, address, pkh: paymentKeyHash(address), networkId, error: null });
       localStorage.setItem("brankas.wallet", key);
     } catch (e) {
-      set({ error: e instanceof Error ? e.message : "Gagal menghubungkan wallet" });
+      set({ error: e instanceof Error ? e.message : "Could not connect the wallet" });
     }
   },
   disconnect() {

@@ -9,8 +9,8 @@ import { useAck, useAlerts, useAllowlist, useVault, useVaultAction } from "@/lib
 import { useWallet } from "@/lib/wallet";
 
 const SEVERITY = {
-  critical: ["Kritis", "border-alarm text-alarm"],
-  warning: ["Perhatian", "border-warn text-warn"],
+  critical: ["Critical", "border-alarm text-alarm"],
+  warning: ["Warning", "border-warn text-warn"],
   info: ["Info", "border-line text-muted"],
 } as const;
 
@@ -23,7 +23,7 @@ export default function GuardianPage() {
   const pkh = useWallet((s) => s.pkh);
   const now = useNow();
 
-  if (vault.isLoading) return <p className="text-muted">Memuat…</p>;
+  if (vault.isLoading) return <p className="text-muted">Loading…</p>;
   if (vault.error || !vault.data) return <Notice kind="error">{humanError(vault.error)}</Notice>;
   const { view, label, guardian } = vault.data;
   const isGuardian = pkh === guardian;
@@ -37,47 +37,47 @@ export default function GuardianPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <p className="label">Panel guardian</p>
+          <p className="label">Guardian panel</p>
           <h1 className="text-3xl font-semibold tracking-tight">{label}</h1>
         </div>
         <Link href={`/vault/${id}`} className="btn">
-          Ke vault
+          To vault
         </Link>
       </div>
 
       {!isGuardian && (
         <Notice kind="error">
-          Hubungkan wallet guardian ({shortAddress(guardian)}) untuk membekukan atau membatalkan. Tampilan ini tetap bisa dibaca.
+          Connect the guardian wallet ({shortAddress(guardian)}) to freeze or cancel. You can still read this page.
         </Notice>
       )}
 
       <section className="panel grid gap-6 p-6 sm:grid-cols-3">
         <Stat
           label="Status"
-          value={<span className={view.frozen ? "text-alarm" : "text-ok"}>{view.frozen ? "Beku" : "Aktif"}</span>}
+          value={<span className={view.frozen ? "text-alarm" : "text-ok"}>{view.frozen ? "Frozen" : "Active"}</span>}
         />
-        <Stat label="Antrean aktif" value={live.length} sub={`${formatAda(view.balance)} ADA di vault`} />
+        <Stat label="Live queue entries" value={live.length} sub={`${formatAda(view.balance)} ADA in the vault`} />
         <Stat
-          label="Batalkan sebelum"
+          label="Cancel before"
           value={view.cancelBefore === "0" ? "—" : localTime(view.cancelBefore)}
-          sub="Entri yang dibuat sebelum waktu ini tidak bisa dicairkan"
+          sub="Entries created before this time can never be executed"
         />
       </section>
 
       <section className="panel space-y-4 p-6">
-        <h2 className="text-xl font-semibold">Tindakan darurat</h2>
+        <h2 className="text-xl font-semibold">Emergency actions</h2>
         <p className="text-sm text-muted">
-          Setiap tindakan diusulkan lalu diterapkan di Settings Guard. Vault tidak disentuh; aturan berlaku di penarikan berikutnya.
+          Each action is proposed, then applied in Settings Guard. The vault itself is not touched; the rule applies to the next withdrawal.
         </p>
         {proposal ? (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brass p-4">
             <p className="text-sm">
-              Usulan menunggu:{" "}
+              Pending proposal:{" "}
               <strong>
-                {proposal.value?.frozen ? "bekukan" : "aktifkan"}
-                {proposal.value && proposal.value.cancelBefore !== view.cancelBefore ? " + batalkan antrean" : ""}
+                {proposal.value?.frozen ? "freeze" : "unfreeze"}
+                {proposal.value && proposal.value.cancelBefore !== view.cancelBefore ? " + cancel the queue" : ""}
               </strong>
-              {applyIn > 0 && <span className="num text-muted"> · bisa diterapkan dalam {countdown(applyIn)}</span>}
+              {applyIn > 0 && <span className="num text-muted"> · can be applied in {countdown(applyIn)}</span>}
             </p>
             <button
               type="button"
@@ -85,18 +85,18 @@ export default function GuardianPage() {
               disabled={busy || applyIn > 0}
               onClick={() => action.mutate({ action: "apply" })}
             >
-              Terapkan
+              Apply
             </button>
           </div>
         ) : (
           <div className="flex flex-wrap gap-2">
             {view.frozen ? (
               <button type="button" className="btn" disabled={busy} onClick={() => action.mutate({ action: "unfreeze" })}>
-                Cairkan dari beku
+                Unfreeze
               </button>
             ) : (
               <button type="button" className="btn btn-alarm" disabled={busy} onClick={() => action.mutate({ action: "freeze" })}>
-                Bekukan vault
+                Freeze vault
               </button>
             )}
             <button
@@ -105,22 +105,22 @@ export default function GuardianPage() {
               disabled={busy || live.length === 0}
               onClick={() => action.mutate({ action: "cancelAll" })}
             >
-              Batalkan semua antrean ({live.length})
+              Cancel all queued ({live.length})
             </button>
           </div>
         )}
         <div aria-live="polite">
-          {action.isPending && <p className="text-sm text-muted">Membangun transaksi dan menunggu tanda tangan…</p>}
+          {action.isPending && <p className="text-sm text-muted">Building the transaction and waiting for the signature…</p>}
           {action.error && <Notice kind="error">{humanError(action.error)}</Notice>}
-          {action.data && <Notice kind="ok">Terkirim: {shortAddress(action.data.txHash)}</Notice>}
+          {action.data && <Notice kind="ok">Submitted: {shortAddress(action.data.txHash)}</Notice>}
         </div>
       </section>
 
       <section className="space-y-3">
         <h2 className="text-xl font-semibold">
-          Peringatan {open.length > 0 && <span className="num text-alarm">({open.length})</span>}
+          Alerts {open.length > 0 && <span className="num text-alarm">({open.length})</span>}
         </h2>
-        {alerts.data?.length === 0 && <p className="panel p-5 text-sm text-muted">Belum ada kejadian.</p>}
+        {alerts.data?.length === 0 && <p className="panel p-5 text-sm text-muted">Nothing has happened yet.</p>}
         <ul className="space-y-2">
           {alerts.data?.map((a) => (
             <li
@@ -136,7 +136,7 @@ export default function GuardianPage() {
               </div>
               {a.acknowledgedAt === null && (
                 <button type="button" className="btn" onClick={() => ack.mutate(a.id)}>
-                  Tandai dibaca
+                  Mark as read
                 </button>
               )}
             </li>
@@ -156,8 +156,8 @@ function Allowlist({ id, current }: { id: string; current: { address: string; la
   const set = (entries: typeof current) => save.mutate(entries);
   return (
     <section className="panel space-y-3 p-6">
-      <h2 className="text-xl font-semibold">Penerima dikenal</h2>
-      <p className="text-sm text-muted">Antrean ke alamat di luar daftar ini memicu peringatan kritis.</p>
+      <h2 className="text-xl font-semibold">Known recipients</h2>
+      <p className="text-sm text-muted">Queueing to an address outside this list raises a critical alert.</p>
       <ul className="space-y-1">
         {current.map((e) => (
           <li key={e.address} className="flex items-center justify-between gap-3 text-sm">
@@ -165,7 +165,7 @@ function Allowlist({ id, current }: { id: string; current: { address: string; la
               {e.label} <span className="num text-muted">{shortAddress(e.address)}</span>
             </span>
             <button type="button" className="text-xs text-alarm hover:underline" onClick={() => set(current.filter((x) => x !== e))}>
-              Hapus
+              Remove
             </button>
           </li>
         ))}
@@ -180,10 +180,10 @@ function Allowlist({ id, current }: { id: string; current: { address: string; la
           setName("");
         }}
       >
-        <input className="field num" aria-label="Alamat" placeholder="addr_test1…" value={address} onChange={(e) => setAddress(e.target.value)} />
-        <input className="field" aria-label="Nama" placeholder="Nama, mis. Bendahara" value={name} onChange={(e) => setName(e.target.value)} />
+        <input className="field num" aria-label="Address" placeholder="addr_test1…" value={address} onChange={(e) => setAddress(e.target.value)} />
+        <input className="field" aria-label="Name" placeholder="Name, e.g. Treasury" value={name} onChange={(e) => setName(e.target.value)} />
         <button type="submit" className="btn">
-          Tambah
+          Add
         </button>
       </form>
       {save.error && <Notice kind="error">{humanError(save.error)}</Notice>}

@@ -43,9 +43,9 @@ function repoWithVault() {
 describe("alert rules (design doc 'Aturan alert')", () => {
   it("formats ADA from lovelace without floats", () => {
     expect(formatAda(500_000_000n)).toBe("500");
-    expect(formatAda(1_500_000n)).toBe("1,5");
-    expect(formatAda(1n)).toBe("0,000001");
-    expect(formatAda(12_345_000_000n)).toBe("12.345");
+    expect(formatAda(1_500_000n)).toBe("1.5");
+    expect(formatAda(1n)).toBe("0.000001");
+    expect(formatAda(12_345_000_000n)).toBe("12,345");
   });
 
   it("shortens long addresses", () => {
@@ -55,28 +55,28 @@ describe("alert rules (design doc 'Aturan alert')", () => {
   it("queue to an unknown recipient is critical, to a known one is info", () => {
     const unknown = alertFor({ type: "entry_queued", entry: entry(0n, ATTACKER), knownRecipient: false }, new Map());
     expect(unknown?.severity).toBe("critical");
-    expect(unknown?.message).toMatch(/^500 ADA diajukan ke addr_test1vz\.\.\.erx9 \(tidak dikenal\), cair /);
+    expect(unknown?.message).toMatch(/^500 ADA queued to addr_test1vz\.\.\.erx9 \(unknown recipient\), releases /);
     const known = alertFor(
       { type: "entry_queued", entry: entry(1n, TREASURY), knownRecipient: true },
-      new Map([[TREASURY, "Bendahara"]]),
+      new Map([[TREASURY, "Treasury"]]),
     );
-    expect(known).toEqual({ kind: "entry_queued", severity: "info", entryId: 1, message: "500 ADA diajukan ke Bendahara" });
+    expect(known).toEqual({ kind: "entry_queued", severity: "info", entryId: 1, message: "500 ADA queued to Treasury" });
   });
 
   it("near release, cap, executed, freeze and cancel messages", () => {
     const m = new Map<string, string>();
     expect(alertFor({ type: "entry_near_release_unknown", entry: entry(0n, ATTACKER, { msUntilRelease: 90_000n }) }, m)?.message).toMatch(
-      /^Sisa 2 menit/,
+      /^2 min left/,
     );
     expect(alertFor({ type: "cap_warning", used: 42_000_000n, maxInstant: 50_000_000n, periodEnd: 1n }, m)).toMatchObject({
       severity: "warning",
-      message: "42 dari 50 ADA terpakai di periode ini",
+      message: "42 of 50 ADA used this period",
     });
-    expect(alertFor({ type: "entry_executed", entry: entry(0n, TREASURY) }, new Map([[TREASURY, "Bendahara"]]))?.message).toBe(
-      "500 ADA dicairkan ke Bendahara",
+    expect(alertFor({ type: "entry_executed", entry: entry(0n, TREASURY) }, new Map([[TREASURY, "Treasury"]]))?.message).toBe(
+      "500 ADA paid out to Treasury",
     );
-    expect(alertFor({ type: "frozen" }, m)?.message).toBe("Vault dibekukan oleh guardian");
-    expect(alertFor({ type: "cancel_before_raised", from: 0n, to: 5n, count: 2 }, m)?.message).toBe("2 entri dibatalkan");
+    expect(alertFor({ type: "frozen" }, m)?.message).toBe("Vault frozen by the guardian");
+    expect(alertFor({ type: "cancel_before_raised", from: 0n, to: 5n, count: 2 }, m)?.message).toBe("2 entries cancelled");
     expect(alertFor({ type: "entry_cancelled", entry: entry(0n, ATTACKER) }, m)).toBeNull();
   });
 });
@@ -105,12 +105,12 @@ describe("watcher", () => {
 
   it("allowlisted recipients alert as info", async () => {
     const repo = repoWithVault();
-    repo.setAllowlist("v1", [{ address: TREASURY, label: "Bendahara" }]);
+    repo.setAllowlist("v1", [{ address: TREASURY, label: "Treasury" }]);
     const states = [view(), view({ pending: [entry(0n, TREASURY)] })];
     let i = 0;
     await watchOnce(repo, async () => states[i++]!, 1, () => {});
     await watchOnce(repo, async () => states[i++]!, 2, () => {});
-    expect(repo.alerts("v1")[0]).toMatchObject({ severity: "info", message: "500 ADA diajukan ke Bendahara" });
+    expect(repo.alerts("v1")[0]).toMatchObject({ severity: "info", message: "500 ADA queued to Treasury" });
   });
 
   it("a failing vault is logged and does not stop the others", async () => {

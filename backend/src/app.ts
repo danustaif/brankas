@@ -335,7 +335,7 @@ export function createApp(deps: Deps) {
     // list is itself worth the guardian's attention.
     repo.addAlert(
       id,
-      { kind: "allowlist_changed", severity: "warning", message: `Daftar penerima dikenal diubah (${entries.length} alamat)` },
+      { kind: "allowlist_changed", severity: "warning", message: `Known recipients list changed (${entries.length} ${entries.length === 1 ? "address" : "addresses"})` },
       deps.now(),
     );
     return c.json(repo.allowlist(id));

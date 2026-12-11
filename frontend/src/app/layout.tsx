@@ -8,13 +8,13 @@ const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Brankas — vault Cardano berbatas",
-  description: "Key bocor tidak sama dengan saldo habis: batas per periode, antrean berjeda, guardian.",
+  title: "Brankas — a Cardano vault with limits",
+  description: "A leaked key should not mean an empty wallet: a cap per period, a delayed queue, a guardian.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="id" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
+    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="min-h-full">
         <Providers>
           <WalletBar />

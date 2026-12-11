@@ -117,8 +117,8 @@ describe("backend app", () => {
     expect(((await guard.json()) as { roles: string[] }[])[0]?.roles).toEqual(["guardian"]);
     expect(await (await app.request(`/vaults?member=${"c3".repeat(28)}`)).json()).toEqual([]);
 
-    const allow = await json(`/vaults/${id}/allowlist`, "PUT", { entries: [{ address: ADDR, label: "Bendahara" }] });
-    expect(await allow.json()).toEqual([{ address: ADDR, label: "Bendahara" }]);
+    const allow = await json(`/vaults/${id}/allowlist`, "PUT", { entries: [{ address: ADDR, label: "Treasury" }] });
+    expect(await allow.json()).toEqual([{ address: ADDR, label: "Treasury" }]);
     const tooMany = await json(`/vaults/${id}/allowlist`, "PUT", {
       entries: Array.from({ length: 51 }, () => ({ address: ADDR, label: "x" })),
     });
@@ -127,7 +127,7 @@ describe("backend app", () => {
     repo.addAlert(id, { kind: "frozen", severity: "info", message: "x'); DROP TABLE alerts; --" }, 5);
     const alerts = (await (await app.request(`/vaults/${id}/alerts`)).json()) as { id: number; message: string }[];
     expect(alerts.some((a) => a.message === "x'); DROP TABLE alerts; --")).toBe(true);
-    expect(alerts.some((a) => a.message.startsWith("Daftar penerima dikenal diubah"))).toBe(true);
+    expect(alerts.some((a) => a.message.startsWith("Known recipients list changed"))).toBe(true);
     const ackOf = (alertId: number) => json(`/vaults/${id}/alerts/${alertId}/ack`, "POST", {});
     expect((await ackOf(alerts[0]!.id)).status).toBe(200);
     expect((await ackOf(999)).status).toBe(404);

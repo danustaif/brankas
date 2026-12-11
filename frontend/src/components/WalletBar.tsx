@@ -43,19 +43,19 @@ export function WalletBar() {
                 {shortAddress(address)}
               </span>
               <button type="button" className="btn" onClick={disconnect}>
-                Putuskan
+                Disconnect
               </button>
             </>
           ) : (
             <button type="button" className="btn btn-brass" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-              Hubungkan wallet
+              Connect wallet
             </button>
           )}
           {open && !address && (
             <div className="panel absolute right-0 top-12 z-10 w-64 p-2">
               {wallets.length === 0 ? (
                 <p className="p-3 text-sm text-muted">
-                  Tidak ada wallet CIP-30. Pasang Lace, Eternl, atau wallet preprod lain.
+                  No CIP-30 wallet found. Install Lace, Eternl or another preprod wallet.
                 </p>
               ) : (
                 wallets.map((w) => (
@@ -80,7 +80,7 @@ export function WalletBar() {
       </div>
       {(error || wrongNetwork || (address && !pkh)) && (
         <p className="mx-auto max-w-5xl px-5 pb-3 text-sm text-alarm">
-          {error ?? (wrongNetwork ? "Wallet ada di mainnet. Pindahkan ke preprod." : "Alamat wallet ini bukan alamat kunci biasa.")}
+          {error ?? (wrongNetwork ? "This wallet is on mainnet. Switch it to preprod." : "This wallet's address is not an ordinary key address.")}
         </p>
       )}
     </header>
